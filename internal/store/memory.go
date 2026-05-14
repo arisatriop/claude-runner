@@ -19,11 +19,12 @@ type LogEvent struct {
 type Subscriber chan LogEvent
 
 type Store struct {
-	mu          sync.RWMutex
-	executions  map[string]*model.Execution
-	history     map[string][]LogEvent
-	subscribers map[string][]Subscriber
-	db          *sql.DB
+	mu             sync.RWMutex
+	executions     map[string]*model.Execution
+	ticketIndex    map[string][]string // ticketID → []executionID
+	history        map[string][]LogEvent
+	subscribers    map[string][]Subscriber
+	db             *sql.DB
 }
 
 func New(dbPath string) *Store {
@@ -33,6 +34,7 @@ func New(dbPath string) *Store {
 	}
 	s := &Store{
 		executions:  make(map[string]*model.Execution),
+		ticketIndex: make(map[string][]string),
 		history:     make(map[string][]LogEvent),
 		subscribers: make(map[string][]Subscriber),
 		db:          db,
@@ -79,6 +81,7 @@ func (s *Store) loadFromDB() {
 		}
 		s.executions[e.ID] = &e
 		s.history[e.ID] = []LogEvent{}
+		s.ticketIndex[e.TicketID] = append(s.ticketIndex[e.TicketID], e.ID)
 	}
 
 	logRows, err := s.db.Query(`SELECT execution_id, type, payload FROM execution_logs ORDER BY id`)
@@ -101,7 +104,21 @@ func (s *Store) Save(e *model.Execution) {
 	defer s.mu.Unlock()
 	s.executions[e.ID] = e
 	s.history[e.ID] = []LogEvent{}
+	s.ticketIndex[e.TicketID] = append(s.ticketIndex[e.TicketID], e.ID)
 	s.persistExecution(e)
+}
+
+func (s *Store) GetByTicketID(ticketID string) []*model.Execution {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := s.ticketIndex[ticketID]
+	result := make([]*model.Execution, 0, len(ids))
+	for _, id := range ids {
+		if e, ok := s.executions[id]; ok {
+			result = append(result, e)
+		}
+	}
+	return result
 }
 
 func (s *Store) Get(id string) (*model.Execution, bool) {

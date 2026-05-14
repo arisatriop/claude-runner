@@ -25,6 +25,8 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/executions", handler.NewExecuteHandler(s, ex, 3))
+	mux.Handle("GET /api/executions", handler.NewListHandler(s))
+	mux.Handle("GET /api/executions/{id}", handler.NewGetHandler(s))
 	mux.Handle("GET /api/executions/{id}/logs", handler.NewStreamHandler(s))
 
 	port := os.Getenv("PORT")
