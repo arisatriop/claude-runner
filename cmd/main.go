@@ -15,7 +15,12 @@ import (
 func main() {
 	loadEnv(".env")
 
-	s := store.New()
+	dbPath := os.Getenv("DB_PATH")
+	if dbPath == "" {
+		dbPath = "claude-runner.db"
+	}
+
+	s := store.New(dbPath)
 	ex := executor.New(s)
 
 	mux := http.NewServeMux()
