@@ -1,0 +1,57 @@
+package main
+
+import (
+	"bufio"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/arisatriop/claude-runner/internal/executor"
+	"github.com/arisatriop/claude-runner/internal/handler"
+	"github.com/arisatriop/claude-runner/internal/store"
+)
+
+func main() {
+	loadEnv(".env")
+
+	s := store.New()
+	ex := executor.New(s)
+
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/executions", handler.NewExecuteHandler(s, ex, 3))
+	mux.Handle("GET /api/executions/{id}/logs", handler.NewStreamHandler(s))
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8081"
+	}
+
+	log.Printf("claude-runner listening on :%s", port)
+	if err := http.ListenAndServe(":"+port, mux); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func loadEnv(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if os.Getenv(k) == "" {
+			os.Setenv(k, v)
+		}
+	}
+}
