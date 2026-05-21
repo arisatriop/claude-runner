@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +16,9 @@ import (
 )
 
 var prURLRe = regexp.MustCompile(`https://github\.com/[^\s]+/pull/\d+`)
+
+//go:embed templates/runner-ship.md
+var runnerShipTemplate string
 
 type Executor struct {
 	workspacesDir string
@@ -38,12 +42,12 @@ func (e *Executor) Run(exec *model.Execution) {
 	repoPath := filepath.Join(e.workspacesDir, repoName)
 
 	e.store.UpdateStatus(exec.ID, model.StatusCloning)
-	if err := e.cloneOrPull(exec.RepoURL, repoPath, exec.BaseBranch, exec.ID); err != nil {
+	if err := e.cloneOrPull(exec.RepoURL, repoPath, exec.OriginBranch, exec.ID); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
 
-	if err := e.checkoutBranch(repoPath, exec.BaseBranch, exec.FeatureBranch, exec.ID); err != nil {
+	if err := e.checkoutOriginBranch(repoPath, exec.OriginBranch, exec.ID); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
@@ -54,12 +58,49 @@ func (e *Executor) Run(exec *model.Execution) {
 	}
 
 	e.store.UpdateStatus(exec.ID, model.StatusRunning)
-	if err := e.runClaude(repoPath, exec.ID, buildPrompt(exec)); err != nil {
+	if err := e.runClaude(repoPath, exec.ID, buildPrompt(exec, repoPath)); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
 
 	e.store.UpdateStatus(exec.ID, model.StatusDone)
+}
+
+// buildPrompt renders templates/runner-ship.md with the execution's inputs.
+// Placeholders: {{TICKET_ID}}, {{REPO_URL}}, {{WORKSPACE_DIR}},
+// {{FEATURE_BRANCH}}, {{ORIGIN_BRANCH}}, {{WHATS}}, {{HOWS}}, {{ACCEPTANCES}}.
+// Whats/Hows/Acceptances are formatted as bullet lists; empty sections render
+// as "_(none provided)_" so the downstream Claude run still receives valid
+// Markdown. workspaceDir is the absolute path of the cloned checkout (also
+// the cwd of the spawned `claude` process).
+func buildPrompt(e *model.Execution, workspaceDir string) string {
+	bullets := func(items []string) string {
+		var b strings.Builder
+		for _, item := range items {
+			s := strings.TrimSpace(item)
+			if s == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "- %s\n", s)
+		}
+		out := strings.TrimRight(b.String(), "\n")
+		if out == "" {
+			return "_(none provided)_"
+		}
+		return out
+	}
+
+	replacer := strings.NewReplacer(
+		"{{TICKET_ID}}", e.TicketID,
+		"{{REPO_URL}}", e.RepoURL,
+		"{{WORKSPACE_DIR}}", workspaceDir,
+		"{{FEATURE_BRANCH}}", e.FeatureBranch,
+		"{{ORIGIN_BRANCH}}", e.OriginBranch,
+		"{{WHATS}}", bullets(e.Prompt.Whats),
+		"{{HOWS}}", bullets(e.Prompt.Hows),
+		"{{ACCEPTANCES}}", bullets(e.Prompt.Acceptances),
+	)
+	return replacer.Replace(runnerShipTemplate)
 }
 
 func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) error {
@@ -68,7 +109,7 @@ func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) err
 		if err := os.MkdirAll(e.workspacesDir, 0o755); err != nil {
 			return err
 		}
-		cmd = exec.Command("git", "clone", "--branch", baseBranch, repoURL, repoPath)
+		cmd = exec.Command("git", "clone", "--branch", baseBranch, withGitHubAuth(repoURL), repoPath)
 	} else {
 		cmd = exec.Command("git", "-C", repoPath, "fetch", "origin")
 	}
@@ -76,15 +117,47 @@ func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) err
 	return e.streamCmd(cmd, execID)
 }
 
-func (e *Executor) checkoutBranch(repoPath, baseBranch, featureBranch, execID string) error {
-	if err := e.streamCmd(exec.Command("git", "-C", repoPath, "checkout", baseBranch), execID); err != nil {
+// withGitHubAuth rewrites a GitHub repo URL into an authenticated HTTPS form
+// (`https://x-access-token:$GITHUB_TOKEN@github.com/owner/repo`) so the clone
+// uses the same token that `gh` later uses for the PR. Handles all three
+// common GitHub URL shapes:
+//
+//   - HTTPS:   https://github.com/owner/repo[.git]
+//   - SCP-SSH: git@github.com:owner/repo[.git]
+//   - SSH:     ssh://git@github.com/owner/repo[.git]
+//
+// Returns the URL unchanged when GITHUB_TOKEN is empty or the URL does not
+// point at github.com.
+func withGitHubAuth(repoURL string) string {
+	token := os.Getenv("GITHUB_TOKEN")
+	if token == "" {
+		return repoURL
+	}
+
+	var path string
+	switch {
+	case strings.HasPrefix(repoURL, "https://github.com/"):
+		path = strings.TrimPrefix(repoURL, "https://github.com/")
+	case strings.HasPrefix(repoURL, "git@github.com:"):
+		path = strings.TrimPrefix(repoURL, "git@github.com:")
+	case strings.HasPrefix(repoURL, "ssh://git@github.com/"):
+		path = strings.TrimPrefix(repoURL, "ssh://git@github.com/")
+	default:
+		return repoURL
+	}
+
+	return "https://x-access-token:" + token + "@github.com/" + path
+}
+
+// checkoutOriginBranch checks out the origin branch and resets it to the
+// latest origin/<branch> state. The feature branch is created later by the
+// claude workflow itself (see templates/runner-ship.md), so the executor only
+// prepares a clean origin-branch starting point.
+func (e *Executor) checkoutOriginBranch(repoPath, originBranch, execID string) error {
+	if err := e.streamCmd(exec.Command("git", "-C", repoPath, "checkout", originBranch), execID); err != nil {
 		return err
 	}
-	// Reset to latest origin to ensure we're up to date after fetch
-	if err := e.streamCmd(exec.Command("git", "-C", repoPath, "reset", "--hard", "origin/"+baseBranch), execID); err != nil {
-		return err
-	}
-	return e.streamCmd(exec.Command("git", "-C", repoPath, "checkout", "-B", featureBranch), execID)
+	return e.streamCmd(exec.Command("git", "-C", repoPath, "reset", "--hard", "origin/"+originBranch), execID)
 }
 
 func (e *Executor) runClaude(repoPath, execID, prompt string) error {
@@ -242,98 +315,6 @@ func (e *Executor) writeRepoEnv(repoPath string) error {
 func (e *Executor) fail(execID string, err error) {
 	e.store.Publish(execID, store.LogEvent{Type: "log", Payload: "error: " + err.Error()})
 	e.store.UpdateStatus(execID, model.StatusFailed)
-}
-
-func buildPrompt(e *model.Execution) string {
-	var b strings.Builder
-
-	b.WriteString("You are running in a fully automated, non-interactive mode. ")
-	b.WriteString("Do not ask for confirmation at any step — proceed through all phases automatically.\n\n")
-
-	fmt.Fprintf(&b, "The feature branch `%s` has already been created and checked out. Do NOT run `git checkout -b`.\n\n", e.FeatureBranch)
-
-	b.WriteString("Credentials are in `config/.env`. Read them with:\n")
-	b.WriteString("```bash\n")
-	b.WriteString("grep -E \"^JIRA_URL=\" config/.env | cut -d= -f2-\n")
-	b.WriteString("grep -E \"^JIRA_EMAIL=\" config/.env | cut -d= -f2-\n")
-	b.WriteString("grep -E \"^JIRA_API_TOKEN=\" config/.env | cut -d= -f2-\n")
-	b.WriteString("```\n\n")
-
-	// Phase 1 — Starting comment
-	fmt.Fprintf(&b, "## Phase 1 — Post starting comment to Jira ticket %s\n\n", e.TicketID)
-	b.WriteString("Check if `.claude/commands/mark-as-start.md` exists in this repo.\n")
-	b.WriteString("- If it exists: read and follow the instructions in that file exactly.\n")
-	fmt.Fprintf(&b, "- If it does not exist: post a simple ADF \"🚀 Starting work\" comment with the current timestamp to `$JIRA_URL/rest/api/3/issue/%s/comment` using basic auth.\n\n", e.TicketID)
-
-	// Phase 2 — Implement
-	b.WriteString("## Phase 2 — Implement\n\n")
-	fmt.Fprintf(&b, "Ticket: %s\n\n", e.TicketID)
-
-	if len(e.Prompt.Whats) > 0 {
-		b.WriteString("### What\n")
-		for _, item := range e.Prompt.Whats {
-			fmt.Fprintf(&b, "- %s\n", item)
-		}
-		b.WriteString("\n")
-	}
-	if len(e.Prompt.Hows) > 0 {
-		b.WriteString("### How\n")
-		for _, item := range e.Prompt.Hows {
-			fmt.Fprintf(&b, "- %s\n", item)
-		}
-		b.WriteString("\n")
-	}
-	if len(e.Prompt.Acceptances) > 0 {
-		b.WriteString("### Acceptance Criteria\n")
-		for _, item := range e.Prompt.Acceptances {
-			fmt.Fprintf(&b, "- %s\n", item)
-		}
-		b.WriteString("\n")
-	}
-
-	b.WriteString("Before writing any code, read `CLAUDE.md` and all files inside `.claude/rules/` in the root of this repo. Follow all patterns, conventions, and rules defined there.\n\n")
-
-	// Phase 3 — Verify
-	b.WriteString("## Phase 3 — Verify\n\n")
-	b.WriteString("```bash\ngo build ./...\n```\nFix any compile errors before continuing.\n\n")
-
-	// Phase 4 — Commit
-	b.WriteString("## Phase 4 — Commit\n\n")
-	b.WriteString("Run `git status`, `git diff`, `git log --oneline -10` in parallel.\n")
-	b.WriteString("Stage all changes with `git add -A` if nothing is staged.\n")
-	b.WriteString("Commit format: `<type>(<scope>): <short description>` — under 72 characters.\n")
-	b.WriteString("Always append: `Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>`\n\n")
-
-	// Phase 5 — Push
-	b.WriteString("## Phase 5 — Push\n\n")
-	b.WriteString("Do NOT push if branch is `main` or `master`.\n")
-	fmt.Fprintf(&b, "```bash\ngit push -u origin %s\n```\n\n", e.FeatureBranch)
-
-	// Phase 6 — Open PR
-	b.WriteString("## Phase 6 — Open PR\n\n")
-	fmt.Fprintf(&b, "Create a PR from `%s` into `%s` using `gh pr create`.\n", e.FeatureBranch, e.BaseBranch)
-	b.WriteString("PR body must include:\n")
-	b.WriteString("- `## Summary` — 1-3 bullets of what changed and why\n")
-	b.WriteString("- `## Test plan` — checklist of test scenarios\n")
-	b.WriteString("- `🤖 Generated with [Claude Code](https://claude.com/claude-code)`\n\n")
-	b.WriteString("Save the PR URL for the next phase.\n\n")
-
-	// Phase 7 — Done comment
-	fmt.Fprintf(&b, "## Phase 7 — Post done comment to Jira ticket %s\n\n", e.TicketID)
-	b.WriteString("Check if `.claude/commands/mark-as-done.md` exists in this repo.\n")
-	b.WriteString("- If it exists: read and follow the instructions in that file exactly, using the PR URL from Phase 6.\n")
-	fmt.Fprintf(&b, "- If it does not exist: post an ADF comment to `$JIRA_URL/rest/api/3/issue/%s/comment` with: timestamp, branch link, summary of changes, commits list, PR URL, and 3–5 QA test steps inferred from the diff. Use proper ADF nodes — do NOT use wiki markup.\n\n", e.TicketID)
-
-	// Phase 8 — Transition
-	fmt.Fprintf(&b, "## Phase 8 — Transition ticket %s\n\n", e.TicketID)
-	fmt.Fprintf(&b, "Fetch transitions from `$JIRA_URL/rest/api/3/issue/%s/transitions`.\n", e.TicketID)
-	b.WriteString("Automatically pick the transition named \"In Review\" if available, otherwise pick the first non-current transition.\n")
-	b.WriteString("POST the transition. Skip silently if no transitions are available.\n\n")
-
-	b.WriteString("## Cleanup\n\n")
-	b.WriteString("```bash\nrm -f /tmp/jira_*.json\n```\n")
-
-	return b.String()
 }
 
 func repoName(repoURL string) string {

@@ -31,8 +31,8 @@ func (h *ExecuteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.TicketID == "" || req.RepoURL == "" || req.BaseBranch == "" || req.FeatureBranch == "" {
-		http.Error(w, "ticket_id, repo_url, base_branch, and feature_branch are required", http.StatusBadRequest)
+	if req.TicketID == "" || req.RepoURL == "" || req.OriginBranch == "" || req.FeatureBranch == "" {
+		http.Error(w, "ticketId, repoUrl, originBranch, and featureBranch are required", http.StatusBadRequest)
 		return
 	}
 
