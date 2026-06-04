@@ -3,7 +3,6 @@ package handler
 import (
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/arisatriop/claude-runner/internal/store"
 )
@@ -16,10 +15,9 @@ func NewStreamHandler(s *store.Store) *StreamHandler {
 	return &StreamHandler{store: s}
 }
 
-// ServeHTTP expects the execution ID as the last path segment.
 // Route: GET /api/executions/{id}/logs
 func (h *StreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	id := extractID(r.URL.Path)
+	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing execution id", http.StatusBadRequest)
 		return
@@ -60,14 +58,4 @@ func (h *StreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-}
-
-func extractID(path string) string {
-	// /api/executions/{id}/logs
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	// ["api", "executions", "{id}", "logs"]
-	if len(parts) == 4 && parts[0] == "api" && parts[1] == "executions" && parts[3] == "logs" {
-		return parts[2]
-	}
-	return ""
 }

@@ -1,0 +1,187 @@
+# Claude Runner
+
+> An asynchronous AI software engineer you self-host. Describe a piece of work
+> over an HTTP API; Claude Runner clones the repo, implements it, commits,
+> pushes, and **opens a pull request** — autonomously. Your job shrinks to
+> **reviewing the result**.
+
+Claude Runner wraps the [`claude`](https://claude.com/claude-code) CLI in a small
+Go service that turns a single API request into an end-to-end, hands-off coding
+run with **realtime logs** streamed back over Server-Sent Events.
+
+---
+
+## ⚠️ Security model — read this first
+
+Claude Runner executes `claude --dangerously-skip-permissions` against the repo
+you give it. **That is arbitrary code execution on the host, by design** — the
+whole point is an unattended agent that can run builds, tests, and git.
+
+- **The HTTP API is currently unauthenticated.** Anyone who can reach the port
+  can trigger a run. **Never expose it to an untrusted network.**
+- Treat the host as compromisable by whatever the agent runs. **Run it inside a
+  disposable container or VM**, not on your daily-driver machine.
+- Secrets (`GITHUB_TOKEN`, Jira credentials) are passed to the run. Scope them
+  to the minimum needed and rotate them if leaked.
+
+Authentication and sandboxing hardening are tracked on the [roadmap](#roadmap).
+Until then, the safe deployment is: **local-only, behind trusted networking,
+inside an isolated environment.**
+
+---
+
+## How it works
+
+```
+  POST /api/v1/executions                 ┌─────────────────────────────┐
+  { repo, branch, instructions }  ───────▶│         Claude Runner         │
+                                          │                               │
+  GET  .../{id}/logs   (SSE)   ◀──────────│  clone ▸ run claude ▸ commit  │
+                                          │      ▸ push ▸ open PR         │
+                                          └──────────────┬────────────────┘
+                                                         ▼
+                                              Pull Request opened ▸ you review
+```
+
+A run moves through these statuses:
+`pending → queued → cloning → running → done | failed`.
+
+Runs against the **same repo** are serialized (so checkouts can't corrupt each
+other); runs against **different repos** proceed in parallel, up to a concurrency
+limit.
+
+---
+
+## Prerequisites
+
+- **Go 1.25+** (to build)
+- **[`claude` CLI](https://claude.com/claude-code)** on `PATH`, authenticated
+- **`git`** and **`gh`** (GitHub CLI) on `PATH`
+- A **GitHub token** with permission to push and open PRs on your target repos
+
+## Quickstart
+
+```bash
+# 1. Configure
+cp .env.example .env
+# edit .env — set GITHUB_TOKEN, JIRA_* (optional), WORKSPACES_DIR, etc.
+
+# 2. Run
+go run ./cmd            # or: make run
+
+# 3. Dispatch a job
+curl -sS -X POST http://localhost:8081/api/v1/executions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "ticketId": "PROJ-123",
+    "repoUrl": "https://github.com/you/your-repo.git",
+    "originBranch": "main",
+    "featureBranch": "feat/PROJ-123-add-widget",
+    "prompt": {
+      "whats": ["Add a /healthz endpoint that returns 200 OK"],
+      "hows": ["Reuse the existing router in internal/api"],
+      "acceptances": ["GET /healthz returns 200 with body \"ok\""]
+    }
+  }'
+
+# 4. Follow the logs in realtime (SSE)
+curl -N http://localhost:8081/api/v1/executions/<id>/logs
+```
+
+When the run finishes, the PR URL is captured automatically and exposed on the
+execution record (`prUrl`).
+
+---
+
+## API
+
+Base path: `/api/v1`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/executions` | Dispatch a new run. Returns the created execution. |
+| `GET`  | `/executions?ticketId=<id>` | List executions for a ticket. |
+| `GET`  | `/executions/{id}` | Fetch a single execution. |
+| `GET`  | `/executions/{id}/logs` | Stream logs (Server-Sent Events). |
+
+### Request body (`POST /executions`)
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `repoUrl` | string | ✓ | Repo to clone (HTTPS or SSH GitHub URL). |
+| `originBranch` | string | ✓ | Base branch the work starts from. |
+| `featureBranch` | string | ✓ | Branch the PR is opened from. Must not be `main`/`master`. |
+| `ticketId` | string | ✓* | Used for tracking and the Jira workflow. |
+| `prompt.whats` | string[] | – | What to build. |
+| `prompt.hows` | string[] | – | How to approach it. |
+| `prompt.acceptances` | string[] | – | Acceptance criteria. |
+
+\* Free-form instructions and making `ticketId` optional are on the roadmap.
+
+---
+
+## Configuration
+
+All configuration is via environment variables (loaded from `.env` if present).
+See [`.env.example`](.env.example) for the full list.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `PORT` | `8081` | HTTP listen port. |
+| `DB_PATH` | `claude-runner.db` | SQLite file for execution + log history. |
+| `WORKSPACES_DIR` | `~/workspaces` | Where repos are cloned. |
+| `GITHUB_TOKEN` | – | Auth for clone/push and opening PRs. |
+| `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | – | Optional Jira integration. |
+| `DATABASE_URL_RO` | – | Optional read-only Postgres URL the *task* may query via `psql`. |
+| `CLAUDE_MODEL` | – | Pin the model the `claude` CLI uses (e.g. `claude-sonnet-4-6`). |
+| `CLAUDE_TIMEOUT` | `30m` | Max wall-clock per `claude` run (Go duration). |
+
+---
+
+## Architecture
+
+```
+cmd/            entrypoint, dependency wiring
+internal/
+  handler/      HTTP handlers (dispatch, get, list, SSE log stream)
+  executor/     git orchestration + claude process lifecycle + log streaming
+  store/        SQLite persistence + in-memory pub/sub for live logs
+  model/        domain types (Execution, Prompt, status constants)
+  jira/         optional Jira client
+```
+
+A deeper design review and the planned target architecture live in
+[`ARCHITECTURE-AUDIT.md`](ARCHITECTURE-AUDIT.md).
+
+---
+
+## Development
+
+```bash
+make test     # go test ./...
+make vet      # go vet ./...
+make fmt      # gofmt -w .
+make run      # run the service locally
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose changes.
+
+---
+
+## Roadmap
+
+Claude Runner is early and evolving in the open. Near-term direction:
+
+- 🔐 **Security:** bearer-token auth, secrets out of the repo tree, sandbox docs.
+- 🧱 **Robustness:** graceful shutdown, run cancellation, startup reconciliation.
+- 🔌 **Forge abstraction:** GitLab MR support alongside GitHub PRs.
+- ✍️ **Flexible input:** free-form natural-language instructions; optional `ticketId`.
+- 🏗️ **Architecture:** structured config + logging, repository interface, `/api/v1`.
+
+Full detail and rationale: [`ARCHITECTURE-AUDIT.md`](ARCHITECTURE-AUDIT.md).
+
+---
+
+## License
+
+[MIT](LICENSE) © Ari Satrio

@@ -19,12 +19,12 @@ type LogEvent struct {
 type Subscriber chan LogEvent
 
 type Store struct {
-	mu             sync.RWMutex
-	executions     map[string]*model.Execution
-	ticketIndex    map[string][]string // ticketID → []executionID
-	history        map[string][]LogEvent
-	subscribers    map[string][]Subscriber
-	db             *sql.DB
+	mu          sync.RWMutex
+	executions  map[string]*model.Execution
+	ticketIndex map[string][]string // ticketID → []executionID
+	history     map[string][]LogEvent
+	subscribers map[string][]Subscriber
+	db          *sql.DB
 }
 
 func New(dbPath string) *Store {

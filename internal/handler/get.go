@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/arisatriop/claude-runner/internal/store"
 )
@@ -17,7 +16,7 @@ func NewGetHandler(s *store.Store) *GetHandler {
 }
 
 func (h *GetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimPrefix(r.PathValue("id"), "")
+	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing execution id", http.StatusBadRequest)
 		return
