@@ -201,7 +201,8 @@ Claude Runner is early and evolving in the open. Near-term direction:
 
 - ✅ **Security:** bearer-token auth, token kept out of the git remote/config,
   secrets excluded from `git add -A`, repo-URL/branch validation, sandbox docs.
-- 🧱 **Robustness:** graceful shutdown, run cancellation, startup reconciliation.
+- ✅ **Robustness:** graceful shutdown + run cancellation, startup reconciliation
+  of interrupted runs, surfaced DB errors, bounded live-log broker, data-race fix.
 - 🔌 **Forge abstraction:** GitLab MR support alongside GitHub PRs.
 - ✍️ **Flexible input:** free-form natural-language instructions; optional `ticketId`.
 - 🏗️ **Architecture:** structured config + logging, repository interface, `/api/v1`.

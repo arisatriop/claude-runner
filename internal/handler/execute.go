@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/arisatriop/claude-runner/internal/executor"
@@ -15,13 +17,30 @@ type ExecuteHandler struct {
 	store    *store.Store
 	executor *executor.Executor
 	sem      chan struct{}
+
+	runCtx context.Context // cancelled on shutdown to stop in-flight runs
+	wg     sync.WaitGroup  // tracks in-flight run goroutines for graceful drain
 }
 
-func NewExecuteHandler(s *store.Store, ex *executor.Executor, maxConcurrent int) *ExecuteHandler {
+func NewExecuteHandler(runCtx context.Context, s *store.Store, ex *executor.Executor, maxConcurrent int) *ExecuteHandler {
 	return &ExecuteHandler{
 		store:    s,
 		executor: ex,
 		sem:      make(chan struct{}, maxConcurrent),
+		runCtx:   runCtx,
+	}
+}
+
+// WaitForRuns blocks until all in-flight runs finish or timeout elapses,
+// returning true if they all finished. Used by graceful shutdown to drain.
+func (h *ExecuteHandler) WaitForRuns(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() { h.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 
@@ -51,11 +70,20 @@ func (h *ExecuteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	exec.UpdatedAt = time.Now()
 	h.store.Save(&exec)
 
+	h.wg.Add(1)
 	go func() {
+		defer h.wg.Done()
 		h.store.UpdateStatus(exec.ID, model.StatusQueued)
-		h.sem <- struct{}{}
+		// Acquire a concurrency slot, but bail out if shutdown fires while we
+		// wait so a queued run doesn't block the drain forever.
+		select {
+		case h.sem <- struct{}{}:
+		case <-h.runCtx.Done():
+			h.store.UpdateStatus(exec.ID, model.StatusFailed)
+			return
+		}
 		defer func() { <-h.sem }()
-		h.executor.Run(&exec)
+		h.executor.Run(h.runCtx, &exec)
 	}()
 
 	w.Header().Set("Content-Type", "application/json")
