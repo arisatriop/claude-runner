@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -40,7 +41,14 @@ type Executor struct {
 	store         *store.Store
 
 	mu        sync.Mutex
-	repoLocks map[string]*sync.Mutex
+	repoLocks map[string]*repoLock
+}
+
+// repoLock is a per-repo mutex with a reference count so the map entry can be
+// pruned once no execution holds or is waiting on it (avoids unbounded growth).
+type repoLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 func New(s *store.Store) *Executor {
@@ -52,26 +60,37 @@ func New(s *store.Store) *Executor {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, dir[2:])
 	}
-	return &Executor{workspacesDir: dir, store: s, repoLocks: make(map[string]*sync.Mutex)}
+	return &Executor{workspacesDir: dir, store: s, repoLocks: make(map[string]*repoLock)}
 }
 
 // lockRepo blocks until this execution holds the exclusive lock for repoPath,
 // then returns the release function. Executions that share a repo working
 // directory are serialized so they can never corrupt each other's checkout;
-// executions on different repos run in parallel.
+// executions on different repos run in parallel. The lock is reference-counted
+// and removed from the map when the last waiter releases it.
 func (e *Executor) lockRepo(repoPath string) func() {
 	e.mu.Lock()
-	m, ok := e.repoLocks[repoPath]
+	rl, ok := e.repoLocks[repoPath]
 	if !ok {
-		m = &sync.Mutex{}
-		e.repoLocks[repoPath] = m
+		rl = &repoLock{}
+		e.repoLocks[repoPath] = rl
 	}
+	rl.refs++
 	e.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+
+	rl.mu.Lock()
+	return func() {
+		rl.mu.Unlock()
+		e.mu.Lock()
+		rl.refs--
+		if rl.refs == 0 {
+			delete(e.repoLocks, repoPath)
+		}
+		e.mu.Unlock()
+	}
 }
 
-func (e *Executor) Run(exec *model.Execution) {
+func (e *Executor) Run(ctx context.Context, exec *model.Execution) {
 	repoName := repoName(exec.RepoURL)
 	repoPath := filepath.Join(e.workspacesDir, repoName)
 
@@ -81,13 +100,19 @@ func (e *Executor) Run(exec *model.Execution) {
 	unlock := e.lockRepo(repoPath)
 	defer unlock()
 
-	e.store.UpdateStatus(exec.ID, model.StatusCloning)
-	if err := e.cloneOrPull(exec.RepoURL, repoPath, exec.OriginBranch, exec.ID); err != nil {
+	// A shutdown may have fired while we waited for the repo lock.
+	if err := ctx.Err(); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
 
-	if err := e.checkoutOriginBranch(repoPath, exec.OriginBranch, exec.ID); err != nil {
+	e.store.UpdateStatus(exec.ID, model.StatusCloning)
+	if err := e.cloneOrPull(ctx, exec.RepoURL, repoPath, exec.OriginBranch, exec.ID); err != nil {
+		e.fail(exec.ID, err)
+		return
+	}
+
+	if err := e.checkoutOriginBranch(ctx, repoPath, exec.OriginBranch, exec.ID); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
@@ -98,7 +123,7 @@ func (e *Executor) Run(exec *model.Execution) {
 	}
 
 	e.store.UpdateStatus(exec.ID, model.StatusRunning)
-	if err := e.runClaude(repoPath, exec.ID, buildPrompt(exec, repoPath)); err != nil {
+	if err := e.runClaude(ctx, repoPath, exec.ID, buildPrompt(exec, repoPath)); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
@@ -151,7 +176,7 @@ func buildPrompt(e *model.Execution, workspaceDir string) string {
 // authenticates the same way.
 const gitCredentialHelper = `!f() { echo "username=x-access-token"; echo "password=${GITHUB_TOKEN}"; }; f`
 
-func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) error {
+func (e *Executor) cloneOrPull(ctx context.Context, repoURL, repoPath, baseBranch, execID string) error {
 	cloneURL, isGitHub := githubHTTPSURL(repoURL)
 
 	var cmd *exec.Cmd
@@ -166,9 +191,9 @@ func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) err
 			args = append(args, "-c", "credential.helper="+gitCredentialHelper)
 		}
 		args = append(args, cloneURL, repoPath)
-		cmd = exec.Command("git", args...)
+		cmd = exec.CommandContext(ctx, "git", args...)
 	} else {
-		cmd = exec.Command("git", "-C", repoPath, "fetch", "origin")
+		cmd = exec.CommandContext(ctx, "git", "-C", repoPath, "fetch", "origin")
 	}
 	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new")
 	if err := e.streamCmd(cmd, execID); err != nil {
@@ -181,10 +206,10 @@ func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) err
 	// safe form. Neither command exposes the token (the helper references
 	// $GITHUB_TOKEN by name; the URL carries no credentials).
 	if isGitHub {
-		if err := e.streamCmd(exec.Command("git", "-C", repoPath, "remote", "set-url", "origin", cloneURL), execID); err != nil {
+		if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "remote", "set-url", "origin", cloneURL), execID); err != nil {
 			return err
 		}
-		if err := e.streamCmd(exec.Command("git", "-C", repoPath, "config", "credential.helper", gitCredentialHelper), execID); err != nil {
+		if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "config", "credential.helper", gitCredentialHelper), execID); err != nil {
 			return err
 		}
 	}
@@ -218,22 +243,22 @@ func githubHTTPSURL(repoURL string) (string, bool) {
 // latest origin/<branch> state. The feature branch is created later by the
 // claude workflow itself (see templates/runner-ship.md), so the executor only
 // prepares a clean origin-branch starting point.
-func (e *Executor) checkoutOriginBranch(repoPath, originBranch, execID string) error {
+func (e *Executor) checkoutOriginBranch(ctx context.Context, repoPath, originBranch, execID string) error {
 	// Discard any leftover state from a prior (possibly failed) run so the
 	// checkout can't be blocked by a dirty or untracked working tree.
-	if err := e.streamCmd(exec.Command("git", "-C", repoPath, "reset", "--hard"), execID); err != nil {
+	if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "reset", "--hard"), execID); err != nil {
 		return err
 	}
-	if err := e.streamCmd(exec.Command("git", "-C", repoPath, "clean", "-fd"), execID); err != nil {
+	if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "clean", "-fd"), execID); err != nil {
 		return err
 	}
-	if err := e.streamCmd(exec.Command("git", "-C", repoPath, "checkout", originBranch), execID); err != nil {
+	if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "checkout", originBranch), execID); err != nil {
 		return err
 	}
-	return e.streamCmd(exec.Command("git", "-C", repoPath, "reset", "--hard", "origin/"+originBranch), execID)
+	return e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "reset", "--hard", "origin/"+originBranch), execID)
 }
 
-func (e *Executor) runClaude(repoPath, execID, prompt string) error {
+func (e *Executor) runClaude(ctx context.Context, repoPath, execID, prompt string) error {
 	args := []string{"--print", "--dangerously-skip-permissions", "--verbose", "--output-format", "stream-json"}
 	// Pin the model when configured (CLAUDE_MODEL takes precedence over
 	// ANTHROPIC_MODEL); otherwise fall back to the claude CLI's default.
@@ -253,11 +278,11 @@ func (e *Executor) runClaude(repoPath, execID, prompt string) error {
 	// can kill the whole tree at the end — orphaned children must never linger
 	// or keep claude's stdout/stderr pipes open.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return e.streamClaude(cmd, execID)
+	return e.streamClaude(ctx, cmd, execID)
 }
 
 // streamClaude parses stream-json output from claude and emits human-readable SSE events.
-func (e *Executor) streamClaude(cmd *exec.Cmd, execID string) error {
+func (e *Executor) streamClaude(ctx context.Context, cmd *exec.Cmd, execID string) error {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -360,6 +385,10 @@ func (e *Executor) streamClaude(cmd *exec.Cmd, execID string) error {
 	case waitErr = <-waitCh:
 	case <-time.After(claudeTimeout()):
 		waitErr = fmt.Errorf("claude exceeded timeout of %s", claudeTimeout())
+	case <-ctx.Done():
+		// Server is shutting down (or the run was cancelled). Fall through to the
+		// process-group kill below so claude and its children die promptly.
+		waitErr = ctx.Err()
 	}
 
 	// Kill the entire process group to reap any stragglers claude left behind

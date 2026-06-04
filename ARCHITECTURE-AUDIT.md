@@ -214,9 +214,12 @@ Ordering rule: **build the safety net before refactoring; fix RCE before public.
   > end-to-end tested without `claude` + a live repo. Easy to revert (isolated to
   > `cloneOrPull`). S2 mitigates the leak via `.git/info/exclude`; the fuller fix
   > (pass secrets via env, no file in the tree at all) is deferred to Phase 3.
-- **Phase 2 — Robustness** 🟠
+- **Phase 2 — Robustness** 🟠 ✅ *done*
   Graceful shutdown + context (C1/C2) · startup reconciliation (C3) · surface
   DB errors (C4) · bounded broker w/ drop marker (C6) · prune repoLocks (C9).
+  > Also fixed a pre-existing **data race**: the store shared `*Execution`
+  > pointers with the handler, so a run goroutine's status update raced the
+  > response encoder. `Save`/`Get`/`GetByTicketID` now store and return copies.
 - **Phase 3 — Architecture & vision seams** 🟡
   Config struct + slog (A5/A7) · Repository interface + normalized schema
   (A2/A3) · split Store→repo+broker (A1) · split executor (A4) · single Server +
