@@ -17,15 +17,19 @@ Claude Runner executes `claude --dangerously-skip-permissions` against the repo
 you give it. **That is arbitrary code execution on the host, by design** — the
 whole point is an unattended agent that can run builds, tests, and git.
 
-- **The HTTP API is currently unauthenticated.** Anyone who can reach the port
-  can trigger a run. **Never expose it to an untrusted network.**
+- **Set `API_TOKEN`.** Every request must then send `Authorization: Bearer
+  <token>`. If `API_TOKEN` is left empty the API is **unauthenticated** and the
+  server logs a loud warning at startup — anyone who can reach the port can
+  trigger a run. Only acceptable on a fully trusted, local-only network.
 - Treat the host as compromisable by whatever the agent runs. **Run it inside a
-  disposable container or VM**, not on your daily-driver machine.
-- Secrets (`GITHUB_TOKEN`, Jira credentials) are passed to the run. Scope them
-  to the minimum needed and rotate them if leaked.
+  disposable container or VM**, not on your daily-driver machine — see
+  [Running in a container](#running-in-a-container).
+- Secrets (`GITHUB_TOKEN`, Jira credentials) are passed to the run. They are kept
+  out of the repo's git config and out of `git add -A` (via the credential helper
+  and `.git/info/exclude`), but you should still scope them to the minimum needed
+  and rotate them if leaked.
 
-Authentication and sandboxing hardening are tracked on the [roadmap](#roadmap).
-Until then, the safe deployment is: **local-only, behind trusted networking,
+The safe deployment is: **`API_TOKEN` set, local-only / trusted networking,
 inside an isolated environment.**
 
 ---
@@ -69,8 +73,9 @@ cp .env.example .env
 # 2. Run
 go run ./cmd            # or: make run
 
-# 3. Dispatch a job
+# 3. Dispatch a job (send the bearer token if API_TOKEN is set)
 curl -sS -X POST http://localhost:8081/api/v1/executions \
+  -H "Authorization: Bearer $API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "ticketId": "PROJ-123",
@@ -85,7 +90,8 @@ curl -sS -X POST http://localhost:8081/api/v1/executions \
   }'
 
 # 4. Follow the logs in realtime (SSE)
-curl -N http://localhost:8081/api/v1/executions/<id>/logs
+curl -N -H "Authorization: Bearer $API_TOKEN" \
+  http://localhost:8081/api/v1/executions/<id>/logs
 ```
 
 When the run finishes, the PR URL is captured automatically and exposed on the
@@ -95,7 +101,8 @@ execution record (`prUrl`).
 
 ## API
 
-Base path: `/api/v1`.
+Base path: `/api/v1`. When `API_TOKEN` is set, every request must carry
+`Authorization: Bearer <token>` or it gets `401 Unauthorized`.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -128,6 +135,7 @@ See [`.env.example`](.env.example) for the full list.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `PORT` | `8081` | HTTP listen port. |
+| `API_TOKEN` | – | Shared bearer token required on every request. Empty = unauthenticated (logs a warning). |
 | `DB_PATH` | `claude-runner.db` | SQLite file for execution + log history. |
 | `WORKSPACES_DIR` | `~/workspaces` | Where repos are cloned. |
 | `GITHUB_TOKEN` | – | Auth for clone/push and opening PRs. |
@@ -135,6 +143,25 @@ See [`.env.example`](.env.example) for the full list.
 | `DATABASE_URL_RO` | – | Optional read-only Postgres URL the *task* may query via `psql`. |
 | `CLAUDE_MODEL` | – | Pin the model the `claude` CLI uses (e.g. `claude-sonnet-4-6`). |
 | `CLAUDE_TIMEOUT` | `30m` | Max wall-clock per `claude` run (Go duration). |
+
+---
+
+## Running in a container
+
+Because the agent runs with broad host access, the recommended deployment is an
+**isolated, disposable container** — never your daily-driver machine.
+
+```bash
+docker build -t claude-runner .
+docker run --rm -p 8081:8081 --env-file .env claude-runner
+```
+
+The image bundles `git` and `gh`. It deliberately **does not** include the
+`claude` CLI, because that carries your Anthropic credentials. Provision it
+yourself — for example by extending the image to install and authenticate
+`claude`, or by mounting an authenticated CLI/config into the container — and
+make sure `claude` is on `PATH` inside the container. Keep the published port
+bound to a trusted network and set `API_TOKEN`.
 
 ---
 
@@ -172,7 +199,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose changes.
 
 Claude Runner is early and evolving in the open. Near-term direction:
 
-- 🔐 **Security:** bearer-token auth, secrets out of the repo tree, sandbox docs.
+- ✅ **Security:** bearer-token auth, token kept out of the git remote/config,
+  secrets excluded from `git add -A`, repo-URL/branch validation, sandbox docs.
 - 🧱 **Robustness:** graceful shutdown, run cancellation, startup reconciliation.
 - 🔌 **Forge abstraction:** GitLab MR support alongside GitHub PRs.
 - ✍️ **Flexible input:** free-form natural-language instructions; optional `ticketId`.

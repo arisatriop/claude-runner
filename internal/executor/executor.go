@@ -143,37 +143,63 @@ func buildPrompt(e *model.Execution, workspaceDir string) string {
 	return replacer.Replace(runnerShipTemplate)
 }
 
+// gitCredentialHelper feeds the GitHub token to git from the environment, so it
+// never lands in the remote URL, the command args, or .git/config. git invokes
+// this shell snippet and reads $GITHUB_TOKEN at call time; the secret therefore
+// stays only in the process environment. It is configured persistently on the
+// repo (see cloneOrPull) so the push performed later by the claude run
+// authenticates the same way.
+const gitCredentialHelper = `!f() { echo "username=x-access-token"; echo "password=${GITHUB_TOKEN}"; }; f`
+
 func (e *Executor) cloneOrPull(repoURL, repoPath, baseBranch, execID string) error {
+	cloneURL, isGitHub := githubHTTPSURL(repoURL)
+
 	var cmd *exec.Cmd
 	if _, err := os.Stat(filepath.Join(repoPath, ".git")); os.IsNotExist(err) {
 		if err := os.MkdirAll(e.workspacesDir, 0o755); err != nil {
 			return err
 		}
-		cmd = exec.Command("git", "clone", "--branch", baseBranch, withGitHubAuth(repoURL), repoPath)
+		args := []string{"clone", "--branch", baseBranch}
+		if isGitHub {
+			// Authenticate via the credential helper (token read from env at
+			// call time), never by embedding it in the URL.
+			args = append(args, "-c", "credential.helper="+gitCredentialHelper)
+		}
+		args = append(args, cloneURL, repoPath)
+		cmd = exec.Command("git", args...)
 	} else {
 		cmd = exec.Command("git", "-C", repoPath, "fetch", "origin")
 	}
 	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new")
-	return e.streamCmd(cmd, execID)
+	if err := e.streamCmd(cmd, execID); err != nil {
+		return err
+	}
+
+	// Persist a credential-free remote and the credential helper on the repo so
+	// the later push by the claude run authenticates the same way — and so any
+	// older checkout that still has a token-in-URL remote is migrated to the
+	// safe form. Neither command exposes the token (the helper references
+	// $GITHUB_TOKEN by name; the URL carries no credentials).
+	if isGitHub {
+		if err := e.streamCmd(exec.Command("git", "-C", repoPath, "remote", "set-url", "origin", cloneURL), execID); err != nil {
+			return err
+		}
+		if err := e.streamCmd(exec.Command("git", "-C", repoPath, "config", "credential.helper", gitCredentialHelper), execID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// withGitHubAuth rewrites a GitHub repo URL into an authenticated HTTPS form
-// (`https://x-access-token:$GITHUB_TOKEN@github.com/owner/repo`) so the clone
-// uses the same token that `gh` later uses for the PR. Handles all three
-// common GitHub URL shapes:
+// githubHTTPSURL normalizes any supported GitHub URL shape to a clean,
+// credential-free HTTPS URL and reports whether it was a GitHub URL. Non-GitHub
+// URLs are returned unchanged (e.g. ssh remotes handled via GIT_SSH_COMMAND).
+// Recognized shapes:
 //
 //   - HTTPS:   https://github.com/owner/repo[.git]
 //   - SCP-SSH: git@github.com:owner/repo[.git]
 //   - SSH:     ssh://git@github.com/owner/repo[.git]
-//
-// Returns the URL unchanged when GITHUB_TOKEN is empty or the URL does not
-// point at github.com.
-func withGitHubAuth(repoURL string) string {
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		return repoURL
-	}
-
+func githubHTTPSURL(repoURL string) (string, bool) {
 	var path string
 	switch {
 	case strings.HasPrefix(repoURL, "https://github.com/"):
@@ -183,10 +209,9 @@ func withGitHubAuth(repoURL string) string {
 	case strings.HasPrefix(repoURL, "ssh://git@github.com/"):
 		path = strings.TrimPrefix(repoURL, "ssh://git@github.com/")
 	default:
-		return repoURL
+		return repoURL, false
 	}
-
-	return "https://x-access-token:" + token + "@github.com/" + path
+	return "https://github.com/" + path, true
 }
 
 // checkoutOriginBranch checks out the origin branch and resets it to the
@@ -388,6 +413,12 @@ func (e *Executor) writeRepoEnv(repoPath string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	// Ensure the secrets file can never be staged by the claude run's
+	// `git add -A`. .git/info/exclude is a local, uncommitted ignore list, so
+	// this protects the secret without touching the repo's tracked .gitignore.
+	if err := appendGitExclude(repoPath, "config/.env"); err != nil {
+		return err
+	}
 	content := fmt.Sprintf(
 		"JIRA_URL=%s\nJIRA_EMAIL=%s\nJIRA_API_TOKEN=%s\nGITHUB_TOKEN=%s\nDATABASE_URL_RO=%s\n",
 		os.Getenv("JIRA_BASE_URL"),
@@ -397,6 +428,32 @@ func (e *Executor) writeRepoEnv(repoPath string) error {
 		os.Getenv("DATABASE_URL_RO"),
 	)
 	return os.WriteFile(filepath.Join(dir, ".env"), []byte(content), 0o600)
+}
+
+// appendGitExclude adds pattern to the repo's local .git/info/exclude (a
+// per-clone ignore list that is never committed), idempotently. Used to keep the
+// injected secrets file out of any `git add -A` the claude run performs.
+func appendGitExclude(repoPath, pattern string) error {
+	excludePath := filepath.Join(repoPath, ".git", "info", "exclude")
+	existing, err := os.ReadFile(excludePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, line := range strings.Split(string(existing), "\n") {
+		if strings.TrimSpace(line) == pattern {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(excludePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString(pattern + "\n")
+	return err
 }
 
 func (e *Executor) fail(execID string, err error) {

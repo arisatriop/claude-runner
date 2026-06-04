@@ -29,13 +29,21 @@ func main() {
 	mux.Handle("GET /api/v1/executions/{id}", handler.NewGetHandler(s))
 	mux.Handle("GET /api/v1/executions/{id}/logs", handler.NewStreamHandler(s))
 
+	apiToken := os.Getenv("API_TOKEN")
+	if apiToken == "" {
+		log.Printf("WARNING: API_TOKEN is not set — the API is UNAUTHENTICATED. " +
+			"Anyone who can reach this port can execute code on this host. " +
+			"Do not expose it to an untrusted network. See the README security model.")
+	}
+	srv := handler.RequireBearerToken(apiToken, mux)
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8081"
 	}
 
 	log.Printf("claude-runner listening on :%s", port)
-	if err := http.ListenAndServe(":"+port, mux); err != nil {
+	if err := http.ListenAndServe(":"+port, srv); err != nil {
 		log.Fatal(err)
 	}
 }

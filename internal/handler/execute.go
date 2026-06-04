@@ -35,6 +35,14 @@ func (h *ExecuteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ticketId, repoUrl, originBranch, and featureBranch are required", http.StatusBadRequest)
 		return
 	}
+	if err := validateRepoURL(req.RepoURL); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := validateFeatureBranch(req.FeatureBranch); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	exec := req
 	exec.ID = uuid.New().String()
