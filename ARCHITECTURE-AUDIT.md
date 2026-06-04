@@ -201,13 +201,19 @@ Cross-cutting:
 
 Ordering rule: **build the safety net before refactoring; fix RCE before public.**
 
-- **Phase 0 — Safety net & OSS basics** 🔴
+- **Phase 0 — Safety net & OSS basics** 🔴 ✅ *done*
   Tests for pure funcs (C7 fixed in passing) · CI (O3) · LICENSE (O1) · README
   w/ vision + security model (O2) · CONTRIBUTING + templates (O5).
-- **Phase 1 — Security** 🔴
+- **Phase 1 — Security** 🔴 ✅ *done*
   Single bearer-token auth middleware (S1) · Git credential helper, drop
-  token-in-URL (S3) · move secrets out of repo tree (S2) · validate repoUrl +
-  branch guard (S4/C8) · Dockerfile + sandbox docs (O6/S5).
+  token-in-URL (S3) · keep secrets out of `git add -A` via `.git/info/exclude`
+  (S2) · validate repoUrl + branch guard (S4/C8) · Dockerfile + sandbox docs
+  (O6/S5).
+  > **Needs runtime verification** with a real private repo: the credential-helper
+  > clone/push (S3) replaces the working token-in-URL flow and can't be
+  > end-to-end tested without `claude` + a live repo. Easy to revert (isolated to
+  > `cloneOrPull`). S2 mitigates the leak via `.git/info/exclude`; the fuller fix
+  > (pass secrets via env, no file in the tree at all) is deferred to Phase 3.
 - **Phase 2 — Robustness** 🟠
   Graceful shutdown + context (C1/C2) · startup reconciliation (C3) · surface
   DB errors (C4) · bounded broker w/ drop marker (C6) · prune repoLocks (C9).

@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -28,34 +30,65 @@ func TestRepoName(t *testing.T) {
 	}
 }
 
-func TestWithGitHubAuth_NoToken(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "")
-	url := "https://github.com/owner/repo.git"
-	if got := withGitHubAuth(url); got != url {
-		t.Errorf("with no token, URL must be unchanged: got %q, want %q", got, url)
-	}
-}
-
-func TestWithGitHubAuth_RewritesKnownForms(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "tok123")
-	const want = "https://x-access-token:tok123@github.com/owner/repo.git"
+func TestGitHubHTTPSURL_NormalizesKnownForms(t *testing.T) {
+	const want = "https://github.com/owner/repo.git"
 	forms := []string{
 		"https://github.com/owner/repo.git",
 		"git@github.com:owner/repo.git",
 		"ssh://git@github.com/owner/repo.git",
 	}
 	for _, form := range forms {
-		if got := withGitHubAuth(form); got != want {
-			t.Errorf("withGitHubAuth(%q) = %q, want %q", form, got, want)
+		got, ok := githubHTTPSURL(form)
+		if !ok {
+			t.Errorf("githubHTTPSURL(%q) reported not-GitHub", form)
+		}
+		if got != want {
+			t.Errorf("githubHTTPSURL(%q) = %q, want %q", form, got, want)
 		}
 	}
 }
 
-func TestWithGitHubAuth_NonGitHubUnchanged(t *testing.T) {
+func TestGitHubHTTPSURL_NeverEmbedsCredentials(t *testing.T) {
+	// The whole point of dropping token-in-URL: the normalized URL must never
+	// carry credentials, regardless of GITHUB_TOKEN.
 	t.Setenv("GITHUB_TOKEN", "tok123")
+	got, _ := githubHTTPSURL("git@github.com:owner/repo.git")
+	if strings.Contains(got, "tok123") || strings.Contains(got, "x-access-token") || strings.Contains(got, "@") {
+		t.Errorf("normalized URL must not embed credentials, got %q", got)
+	}
+}
+
+func TestGitHubHTTPSURL_NonGitHubUnchanged(t *testing.T) {
 	url := "https://gitlab.com/owner/repo.git"
-	if got := withGitHubAuth(url); got != url {
+	got, ok := githubHTTPSURL(url)
+	if ok {
+		t.Errorf("gitlab URL should report not-GitHub")
+	}
+	if got != url {
 		t.Errorf("non-github URL must be unchanged: got %q, want %q", got, url)
+	}
+}
+
+func TestAppendGitExclude(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := appendGitExclude(repo, "config/.env"); err != nil {
+		t.Fatalf("first append: %v", err)
+	}
+	// Idempotent: a second call must not duplicate the pattern.
+	if err := appendGitExclude(repo, "config/.env"); err != nil {
+		t.Fatalf("second append: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "config/.env"); n != 1 {
+		t.Errorf("pattern should appear exactly once, found %d:\n%s", n, data)
 	}
 }
 
