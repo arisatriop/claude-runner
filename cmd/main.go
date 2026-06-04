@@ -24,10 +24,10 @@ func main() {
 	ex := executor.New(s)
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/executions", handler.NewExecuteHandler(s, ex, 3))
-	mux.Handle("GET /api/executions", handler.NewListHandler(s))
-	mux.Handle("GET /api/executions/{id}", handler.NewGetHandler(s))
-	mux.Handle("GET /api/executions/{id}/logs", handler.NewStreamHandler(s))
+	mux.Handle("POST /api/v1/executions", handler.NewExecuteHandler(s, ex, 3))
+	mux.Handle("GET /api/v1/executions", handler.NewListHandler(s))
+	mux.Handle("GET /api/v1/executions/{id}", handler.NewGetHandler(s))
+	mux.Handle("GET /api/v1/executions/{id}/logs", handler.NewStreamHandler(s))
 
 	port := os.Getenv("PORT")
 	if port == "" {
