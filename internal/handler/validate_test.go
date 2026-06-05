@@ -1,6 +1,35 @@
 package handler
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/arisatriop/claude-runner/internal/model"
+)
+
+func TestValidateInputs(t *testing.T) {
+	// At least one of instruction or structured prompt is required.
+	ok := []*model.Execution{
+		{Instruction: "do the thing"},
+		{Prompt: model.Prompt{Whats: []string{"a what"}}},
+		{Instruction: "x", Prompt: model.Prompt{Hows: []string{"a how"}}},
+	}
+	for _, e := range ok {
+		if err := validateInputs(e); err != nil {
+			t.Errorf("validateInputs(%+v) = %v, want nil", e, err)
+		}
+	}
+
+	bad := []*model.Execution{
+		{},                   // nothing
+		{Instruction: "   "}, // blank instruction
+		{Prompt: model.Prompt{Whats: []string{""}}}, // blank prompt entries only
+	}
+	for _, e := range bad {
+		if err := validateInputs(e); err == nil {
+			t.Errorf("validateInputs(%+v) = nil, want error", e)
+		}
+	}
+}
 
 func TestValidateRepoURL(t *testing.T) {
 	valid := []string{

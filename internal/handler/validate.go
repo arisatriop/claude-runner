@@ -3,7 +3,19 @@ package handler
 import (
 	"errors"
 	"strings"
+
+	"github.com/arisatriop/claude-runner/internal/model"
 )
+
+// validateInputs enforces that a request describes the work in at least one
+// supported form: a free-form instruction or a structured prompt. A ticketId is
+// optional metadata, so it is not required here.
+func validateInputs(req *model.Execution) error {
+	if strings.TrimSpace(req.Instruction) == "" && !req.Prompt.HasPrompt() {
+		return errors.New("provide an instruction or a structured prompt (whats/hows/acceptances)")
+	}
+	return nil
+}
 
 // validateRepoURL guards against dangerous or malformed repo URLs before they
 // reach `git clone`. It is not an allow-list of hosts — it blocks the dangerous

@@ -97,12 +97,36 @@ func TestBuildPrompt_SubstitutesAndFormats(t *testing.T) {
 	// check for the specific tokens rather than the bare "{{" delimiter.)
 	placeholders := []string{
 		"{{TICKET_ID}}", "{{REPO_URL}}", "{{WORKSPACE_DIR}}",
-		"{{FEATURE_BRANCH}}", "{{ORIGIN_BRANCH}}",
+		"{{FEATURE_BRANCH}}", "{{ORIGIN_BRANCH}}", "{{INSTRUCTION}}",
 		"{{WHATS}}", "{{HOWS}}", "{{ACCEPTANCES}}",
 	}
 	for _, p := range placeholders {
 		if strings.Contains(out, p) {
 			t.Errorf("rendered prompt still contains unresolved placeholder %q", p)
 		}
+	}
+}
+
+// TestBuildPrompt_InstructionAndNoTicket covers the decoupled input: a free-form
+// instruction renders into the prompt, and an empty ticket renders as "_(none)_"
+// (the marker the template keys on to skip Jira phases).
+func TestBuildPrompt_InstructionAndNoTicket(t *testing.T) {
+	e := &model.Execution{
+		RepoURL:       "https://github.com/owner/repo.git",
+		OriginBranch:  "main",
+		FeatureBranch: "feat/x",
+		Instruction:   "add a /healthz endpoint",
+	}
+	out := buildPrompt(e, "/tmp/checkout")
+
+	if !strings.Contains(out, "add a /healthz endpoint") {
+		t.Error("rendered prompt missing the instruction text")
+	}
+	// No ticket → the TICKET_ID line renders the none marker.
+	if !strings.Contains(out, "_(none)_") {
+		t.Error("empty ticket should render as _(none)_ so the template skips Jira phases")
+	}
+	if strings.Contains(out, "{{INSTRUCTION}}") {
+		t.Error("instruction placeholder not substituted")
 	}
 }

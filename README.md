@@ -78,16 +78,23 @@ curl -sS -X POST http://localhost:8081/api/v1/executions \
   -H "Authorization: Bearer $API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
-    "ticketId": "PROJ-123",
     "repoUrl": "https://github.com/you/your-repo.git",
     "originBranch": "main",
-    "featureBranch": "feat/PROJ-123-add-widget",
-    "prompt": {
-      "whats": ["Add a /healthz endpoint that returns 200 OK"],
-      "hows": ["Reuse the existing router in internal/api"],
-      "acceptances": ["GET /healthz returns 200 with body \"ok\""]
-    }
+    "featureBranch": "feat/add-widget",
+    "instruction": "Add a /healthz endpoint that returns 200 OK"
   }'
+
+# ...or use the structured prompt instead of (or alongside) instruction,
+# and attach an optional ticketId for the Jira workflow:
+#   {
+#     "ticketId": "PROJ-123",
+#     "repoUrl": "...", "originBranch": "main", "featureBranch": "feat/PROJ-123",
+#     "prompt": {
+#       "whats": ["Add a /healthz endpoint that returns 200 OK"],
+#       "hows": ["Reuse the existing router in internal/api"],
+#       "acceptances": ["GET /healthz returns 200 with body \"ok\""]
+#     }
+#   }
 
 # 4. Follow the logs in realtime (SSE)
 curl -N -H "Authorization: Bearer $API_TOKEN" \
@@ -118,12 +125,14 @@ Base path: `/api/v1`. When `API_TOKEN` is set, every request must carry
 | `repoUrl` | string | ✓ | Repo to clone (HTTPS or SSH GitHub URL). |
 | `originBranch` | string | ✓ | Base branch the work starts from. |
 | `featureBranch` | string | ✓ | Branch the PR is opened from. Must not be `main`/`master`. |
-| `ticketId` | string | ✓* | Used for tracking and the Jira workflow. |
-| `prompt.whats` | string[] | – | What to build. |
+| `instruction` | string | ✓† | Free-form description of the work. |
+| `prompt.whats` | string[] | ✓† | What to build. |
 | `prompt.hows` | string[] | – | How to approach it. |
 | `prompt.acceptances` | string[] | – | Acceptance criteria. |
+| `ticketId` | string | – | Optional. When set, the run also posts status to the Jira ticket; when omitted, those steps are skipped. |
 
-\* Free-form instructions and making `ticketId` optional are on the roadmap.
+† Provide **at least one** of `instruction` or a structured `prompt`
+(`whats`/`hows`/`acceptances`); you may supply both.
 
 ---
 

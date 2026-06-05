@@ -62,6 +62,7 @@ func (s *SQLite) migrate() error {
 			repo_url       TEXT NOT NULL DEFAULT '',
 			origin_branch  TEXT NOT NULL DEFAULT '',
 			feature_branch TEXT NOT NULL DEFAULT '',
+			instruction    TEXT NOT NULL DEFAULT '',
 			prompt         TEXT NOT NULL DEFAULT '{}',
 			status         TEXT NOT NULL,
 			pr_url         TEXT NOT NULL DEFAULT '',
@@ -82,7 +83,36 @@ func (s *SQLite) migrate() error {
 	if err != nil {
 		return fmt.Errorf("store: init schema: %w", err)
 	}
+	// Forward-compat: add columns introduced after the table first shipped, for
+	// databases created by an earlier normalized schema.
+	if err := s.ensureColumn("executions", "instruction", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	return nil
+}
+
+// ensureColumn adds the column to table if it is not already present. Idempotent
+// and safe to call on every startup.
+func (s *SQLite) ensureColumn(table, column, decl string) error {
+	rows, err := s.db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == column {
+			return nil // already present
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl)
+	return err
 }
 
 // hasLegacySchema reports whether an `executions` table exists with the old
@@ -144,6 +174,7 @@ func (s *SQLite) migrateLegacyExecutions() error {
 			repo_url       TEXT NOT NULL DEFAULT '',
 			origin_branch  TEXT NOT NULL DEFAULT '',
 			feature_branch TEXT NOT NULL DEFAULT '',
+			instruction    TEXT NOT NULL DEFAULT '',
 			prompt         TEXT NOT NULL DEFAULT '{}',
 			status         TEXT NOT NULL,
 			pr_url         TEXT NOT NULL DEFAULT '',
@@ -168,14 +199,15 @@ func (s *SQLite) SaveExecution(ctx context.Context, e *model.Execution) error {
 	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO executions
-			(id, ticket_id, repo_url, origin_branch, feature_branch, prompt, status, pr_url, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, ticket_id, repo_url, origin_branch, feature_branch, instruction, prompt, status, pr_url, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			ticket_id=excluded.ticket_id, repo_url=excluded.repo_url,
 			origin_branch=excluded.origin_branch, feature_branch=excluded.feature_branch,
-			prompt=excluded.prompt, status=excluded.status, pr_url=excluded.pr_url,
+			instruction=excluded.instruction, prompt=excluded.prompt,
+			status=excluded.status, pr_url=excluded.pr_url,
 			updated_at=excluded.updated_at`,
-		e.ID, e.TicketID, e.RepoURL, e.OriginBranch, e.FeatureBranch, string(prompt),
+		e.ID, e.TicketID, e.RepoURL, e.OriginBranch, e.FeatureBranch, e.Instruction, string(prompt),
 		e.Status, e.PRURL, e.CreatedAt, e.UpdatedAt,
 	)
 	if err != nil {
@@ -184,13 +216,13 @@ func (s *SQLite) SaveExecution(ctx context.Context, e *model.Execution) error {
 	return nil
 }
 
-const execColumns = `id, ticket_id, repo_url, origin_branch, feature_branch, prompt, status, pr_url, created_at, updated_at`
+const execColumns = `id, ticket_id, repo_url, origin_branch, feature_branch, instruction, prompt, status, pr_url, created_at, updated_at`
 
 func scanExecution(sc interface{ Scan(...any) error }) (*model.Execution, error) {
 	var e model.Execution
 	var prompt string
 	if err := sc.Scan(&e.ID, &e.TicketID, &e.RepoURL, &e.OriginBranch, &e.FeatureBranch,
-		&prompt, &e.Status, &e.PRURL, &e.CreatedAt, &e.UpdatedAt); err != nil {
+		&e.Instruction, &prompt, &e.Status, &e.PRURL, &e.CreatedAt, &e.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if prompt != "" {

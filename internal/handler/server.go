@@ -72,8 +72,12 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.TicketID == "" || req.RepoURL == "" || req.OriginBranch == "" || req.FeatureBranch == "" {
-		http.Error(w, "ticketId, repoUrl, originBranch, and featureBranch are required", http.StatusBadRequest)
+	if req.RepoURL == "" || req.OriginBranch == "" || req.FeatureBranch == "" {
+		http.Error(w, "repoUrl, originBranch, and featureBranch are required", http.StatusBadRequest)
+		return
+	}
+	if err := validateInputs(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := validateRepoURL(req.RepoURL); err != nil {
