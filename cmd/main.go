@@ -10,7 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arisatriop/claude-runner/internal/broker"
 	"github.com/arisatriop/claude-runner/internal/config"
+	"github.com/arisatriop/claude-runner/internal/core"
 	"github.com/arisatriop/claude-runner/internal/executor"
 	"github.com/arisatriop/claude-runner/internal/handler"
 	"github.com/arisatriop/claude-runner/internal/store"
@@ -26,20 +28,32 @@ func main() {
 		os.Exit(1)
 	}
 
-	s := store.New(cfg.DBPath)
-	ex := executor.New(cfg, s)
+	repo, err := store.Open(cfg.DBPath)
+	if err != nil {
+		slog.Error("open store", "err", err)
+		os.Exit(1)
+	}
+	defer repo.Close()
+
+	svc := core.New(repo, broker.New())
+	if err := svc.ReconcileInterrupted(context.Background()); err != nil {
+		slog.Error("reconcile interrupted executions", "err", err)
+		os.Exit(1)
+	}
+
+	ex := executor.New(cfg, svc)
 
 	// runCtx is cancelled on shutdown to stop in-flight runs (kills claude/git).
 	runCtx, cancelRuns := context.WithCancel(context.Background())
 	defer cancelRuns()
 
-	execHandler := handler.NewExecuteHandler(runCtx, s, ex, cfg.MaxConcurrent)
+	execHandler := handler.NewExecuteHandler(runCtx, svc, ex, cfg.MaxConcurrent)
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/executions", execHandler)
-	mux.Handle("GET /api/v1/executions", handler.NewListHandler(s))
-	mux.Handle("GET /api/v1/executions/{id}", handler.NewGetHandler(s))
-	mux.Handle("GET /api/v1/executions/{id}/logs", handler.NewStreamHandler(s))
+	mux.Handle("GET /api/v1/executions", handler.NewListHandler(svc))
+	mux.Handle("GET /api/v1/executions/{id}", handler.NewGetHandler(svc))
+	mux.Handle("GET /api/v1/executions/{id}/logs", handler.NewStreamHandler(svc))
 
 	if !cfg.AuthEnabled() {
 		slog.Warn("API_TOKEN is not set — the API is UNAUTHENTICATED. " +

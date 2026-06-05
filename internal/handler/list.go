@@ -3,16 +3,14 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
-
-	"github.com/arisatriop/claude-runner/internal/store"
 )
 
 type ListHandler struct {
-	store *store.Store
+	svc Service
 }
 
-func NewListHandler(s *store.Store) *ListHandler {
-	return &ListHandler{store: s}
+func NewListHandler(s Service) *ListHandler {
+	return &ListHandler{svc: s}
 }
 
 func (h *ListHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +20,11 @@ func (h *ListHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	executions := h.store.GetByTicketID(ticketID)
+	executions, err := h.svc.GetByTicketID(r.Context(), ticketID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(executions)
 }

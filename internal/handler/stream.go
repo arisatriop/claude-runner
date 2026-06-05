@@ -3,26 +3,29 @@ package handler
 import (
 	"fmt"
 	"net/http"
-
-	"github.com/arisatriop/claude-runner/internal/store"
 )
 
 type StreamHandler struct {
-	store *store.Store
+	svc Service
 }
 
-func NewStreamHandler(s *store.Store) *StreamHandler {
-	return &StreamHandler{store: s}
+func NewStreamHandler(s Service) *StreamHandler {
+	return &StreamHandler{svc: s}
 }
 
-// Route: GET /api/executions/{id}/logs
+// Route: GET /api/v1/executions/{id}/logs
 func (h *StreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing execution id", http.StatusBadRequest)
 		return
 	}
-	if _, ok := h.store.Get(id); !ok {
+	_, ok, err := h.svc.Get(r.Context(), id)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !ok {
 		http.Error(w, "execution not found", http.StatusNotFound)
 		return
 	}
@@ -38,8 +41,12 @@ func (h *StreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
-	ch := h.store.Subscribe(id)
-	defer h.store.Unsubscribe(id, ch)
+	ch, err := h.svc.Subscribe(r.Context(), id)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	defer h.svc.Unsubscribe(id, ch)
 
 	ctx := r.Context()
 	for {

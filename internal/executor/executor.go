@@ -17,7 +17,6 @@ import (
 
 	"github.com/arisatriop/claude-runner/internal/config"
 	"github.com/arisatriop/claude-runner/internal/model"
-	"github.com/arisatriop/claude-runner/internal/store"
 )
 
 var prURLRe = regexp.MustCompile(`https://github\.com/[^\s]+/pull/\d+`)
@@ -25,9 +24,18 @@ var prURLRe = regexp.MustCompile(`https://github\.com/[^\s]+/pull/\d+`)
 //go:embed templates/runner-ship.md
 var runnerShipTemplate string
 
+// EventSink receives status changes and log output from a run. *core.Service
+// satisfies it; the narrow interface keeps the executor decoupled from the
+// persistence/broker stack and trivially mockable in tests.
+type EventSink interface {
+	UpdateStatus(id, status string)
+	SetPRURL(id, prURL string)
+	Publish(id string, ev model.LogEvent)
+}
+
 type Executor struct {
 	cfg   *config.Config
-	store *store.Store
+	store EventSink
 
 	mu        sync.Mutex
 	repoLocks map[string]*repoLock
@@ -40,7 +48,7 @@ type repoLock struct {
 	refs int
 }
 
-func New(cfg *config.Config, s *store.Store) *Executor {
+func New(cfg *config.Config, s EventSink) *Executor {
 	return &Executor{cfg: cfg, store: s, repoLocks: make(map[string]*repoLock)}
 }
 
@@ -274,7 +282,7 @@ func (e *Executor) streamClaude(ctx context.Context, cmd *exec.Cmd, execID strin
 	}
 
 	emit := func(line string) {
-		e.store.Publish(execID, store.LogEvent{Type: "log", Payload: line})
+		e.store.Publish(execID, model.LogEvent{Type: "log", Payload: line})
 		if m := prURLRe.FindString(line); m != "" {
 			e.store.SetPRURL(execID, m)
 		}
@@ -396,7 +404,7 @@ func (e *Executor) streamCmd(cmd *exec.Cmd, execID string) error {
 	}
 
 	emit := func(line string) {
-		e.store.Publish(execID, store.LogEvent{Type: "log", Payload: line})
+		e.store.Publish(execID, model.LogEvent{Type: "log", Payload: line})
 	}
 
 	done := make(chan struct{}, 2)
@@ -464,7 +472,7 @@ func appendGitExclude(repoPath, pattern string) error {
 }
 
 func (e *Executor) fail(execID string, err error) {
-	e.store.Publish(execID, store.LogEvent{Type: "log", Payload: "error: " + err.Error()})
+	e.store.Publish(execID, model.LogEvent{Type: "log", Payload: "error: " + err.Error()})
 	e.store.UpdateStatus(execID, model.StatusFailed)
 }
 

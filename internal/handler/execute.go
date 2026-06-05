@@ -9,12 +9,11 @@ import (
 
 	"github.com/arisatriop/claude-runner/internal/executor"
 	"github.com/arisatriop/claude-runner/internal/model"
-	"github.com/arisatriop/claude-runner/internal/store"
 	"github.com/google/uuid"
 )
 
 type ExecuteHandler struct {
-	store    *store.Store
+	svc      Service
 	executor *executor.Executor
 	sem      chan struct{}
 
@@ -22,9 +21,9 @@ type ExecuteHandler struct {
 	wg     sync.WaitGroup  // tracks in-flight run goroutines for graceful drain
 }
 
-func NewExecuteHandler(runCtx context.Context, s *store.Store, ex *executor.Executor, maxConcurrent int) *ExecuteHandler {
+func NewExecuteHandler(runCtx context.Context, s Service, ex *executor.Executor, maxConcurrent int) *ExecuteHandler {
 	return &ExecuteHandler{
-		store:    s,
+		svc:      s,
 		executor: ex,
 		sem:      make(chan struct{}, maxConcurrent),
 		runCtx:   runCtx,
@@ -68,18 +67,21 @@ func (h *ExecuteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	exec.Status = model.StatusPending
 	exec.CreatedAt = time.Now()
 	exec.UpdatedAt = time.Now()
-	h.store.Save(&exec)
+	if err := h.svc.Save(r.Context(), &exec); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
-		h.store.UpdateStatus(exec.ID, model.StatusQueued)
+		h.svc.UpdateStatus(exec.ID, model.StatusQueued)
 		// Acquire a concurrency slot, but bail out if shutdown fires while we
 		// wait so a queued run doesn't block the drain forever.
 		select {
 		case h.sem <- struct{}{}:
 		case <-h.runCtx.Done():
-			h.store.UpdateStatus(exec.ID, model.StatusFailed)
+			h.svc.UpdateStatus(exec.ID, model.StatusFailed)
 			return
 		}
 		defer func() { <-h.sem }()

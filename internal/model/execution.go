@@ -11,6 +11,13 @@ const (
 	StatusFailed  = "failed"
 )
 
+// LogEvent is a single line of run output or a lifecycle marker. Type is one of
+// "log", "status", or "pr_url"; Payload is the line text or the new value.
+type LogEvent struct {
+	Type    string
+	Payload string
+}
+
 type Prompt struct {
 	Whats       []string `json:"whats"`
 	Hows        []string `json:"hows"`
