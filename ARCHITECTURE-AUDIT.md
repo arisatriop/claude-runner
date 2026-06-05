@@ -220,17 +220,22 @@ Ordering rule: **build the safety net before refactoring; fix RCE before public.
   > Also fixed a pre-existing **data race**: the store shared `*Execution`
   > pointers with the handler, so a run goroutine's status update raced the
   > response encoder. `Save`/`Get`/`GetByTicketID` now store and return copies.
-- **Phase 3 — Architecture & vision seams** 🟡
-  Config struct + slog (A5/A7) · Repository interface + normalized schema
-  (A2/A3) · split Store→repo+broker (A1) · split executor (A4) · single Server +
-  middleware (A6) · replace nodemon→air (A9) · address unbounded in-memory cache
-  (C5, lazy-load from DB).
+- **Phase 3 — Architecture & vision seams** 🟡 ✅ *done*
+  Config struct + slog (A5/A7) ✅ · Repository interface + normalized schema
+  (A2/A3) ✅ · split Store→repo+broker+core (A1) ✅ · split executor (A4) ✅ ·
+  single Server + middleware (A6) ✅ · replace nodemon→air (A9) ✅ · address
+  unbounded in-memory cache (C5, reads go straight to SQLite) ✅.
   **Vision-specific:**
-  - Extract a **`Forge` interface** with a GitHub v1 implementation; move
-    PR-opening out of the prompt template behind the seam (GitLab later).
-  - **Decouple Jira** into an optional `input` provider; make the request accept
-    free-form *or* structured instructions, `ticketId` optional (A8 supersedes
-    "delete jira" — it gets repositioned, not removed).
+  - Extract a **`Forge` interface** with a GitHub v1 implementation ✅
+    (`internal/forge`: Matches/CloneURL/CredentialHelper/DetectPRURL, host-based
+    selection). **Deferred:** moving PR *creation* into Go (Forge.OpenOrReusePR)
+    — the claude run still opens the PR via the template; that step changes the
+    runtime flow and needs verification against a live repo, so it was held back.
+  - **Decouple Jira** ✅ — requests accept free-form `instruction` and/or
+    structured `prompt`; `ticketId` is optional and the runner-ship template
+    skips the Jira phases when absent. The `internal/jira` client remains in
+    place to be wired as the optional ticket provider later (A8: repositioned,
+    not removed).
 
 Each phase = a small series of reviewable PRs. The project stays releasable at
 every step — no half-migrated state. The `Forge` and `input` seams (Phase 3) are
