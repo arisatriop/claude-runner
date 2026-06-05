@@ -7,6 +7,11 @@ in `{{ … }}` are substituted at dispatch time.
 
 - Fully automated. Do **not** ask the user to confirm anything at any phase —
   proceed straight through.
+- **Ticket is optional.** If `TICKET_ID` below is `_(none)_` (no ticket was
+  supplied), **skip every Jira/ticket step** — Phases 1, 7, and 8, and any
+  ticket links in the PR body. Drive the work purely from the Instruction and/or
+  the structured What/How/Acceptance sections. Only perform the ticket phases
+  when a real `TICKET_ID` is present.
 - **Never use any MCP server for anything — no exceptions.** This is a hard rule
   for this project. MCP calls burn token usage and are forbidden for Jira,
   GitHub, git, files, **and the database**. Always use the CLI / native HTTP
@@ -26,7 +31,7 @@ in `{{ … }}` are substituted at dispatch time.
 
 ## Inputs
 
-- TICKET_ID: `{{TICKET_ID}}`
+- TICKET_ID: `{{TICKET_ID}}` (optional — `_(none)_` means no ticket; skip Jira phases)
 - REPO_URL: `{{REPO_URL}}` (already cloned)
 - WORKSPACE_DIR: `{{WORKSPACE_DIR}}` (absolute path to the local checkout —
   this is also your shell's current working directory; git commands operate
@@ -78,6 +83,8 @@ psql "$DATABASE_URL_RO" -c "SELECT ... ;"         # actual data queries
 
 ## Phase 1 — Post "starting" comment to Jira ticket
 
+**Skip this phase entirely if `TICKET_ID` is `_(none)_`.**
+
 Check if `.claude/commands/mark-as-start.md` exists in this repo.
 - If it exists, read and follow it exactly.
 - If not, POST a minimal ADF "🚀 Starting work" comment with the current
@@ -89,6 +96,14 @@ Check if `.claude/commands/mark-as-start.md` exists in this repo.
 ## Phase 2 — Implement
 
 Ticket: `{{TICKET_ID}}`
+
+### Instruction
+{{INSTRUCTION}}
+
+The Instruction above is the free-form description of the work. The structured
+What/How/Acceptance sections below refine it; when a section is
+`_(none provided)_`, rely on the Instruction (and vice versa). At least one of
+them carries the actual task.
 
 ### What
 {{WHATS}}
@@ -230,8 +245,10 @@ Phase 5), or 403 carrying an `X-GitHub-SSO` header (only then is SSO genuinely
 the problem). Report what GitHub actually returned.
 
 PR body must include:
-- `## Jira ticket` — a link to the ticket: `[{{TICKET_ID}}]($JIRA_URL/browse/{{TICKET_ID}})`
-  (resolve `$JIRA_URL` from `config/.env`). Put this at the top of the body.
+- `## Jira ticket` — **only when `TICKET_ID` is not `_(none)_`** — a link to the
+  ticket: `[{{TICKET_ID}}]($JIRA_URL/browse/{{TICKET_ID}})` (resolve `$JIRA_URL`
+  from `config/.env`). Put this at the top of the body. Omit this section
+  entirely when there is no ticket.
 - `## Summary` — 1–3 bullets of what changed and why.
 - `## Test plan` — checklist of test scenarios.
 - `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
@@ -241,6 +258,8 @@ Save the PR URL for Phase 7.
 ---
 
 ## Phase 7 — Post "done" comment to Jira ticket
+
+**Skip this phase entirely if `TICKET_ID` is `_(none)_`.**
 
 Check if `.claude/commands/mark-as-done.md` exists.
 - If it exists, read and follow it exactly, using the PR URL from Phase 6.
@@ -253,6 +272,8 @@ Check if `.claude/commands/mark-as-done.md` exists.
 ---
 
 ## Phase 8 — Transition ticket
+
+**Skip this phase entirely if `TICKET_ID` is `_(none)_`.**
 
 Fetch transitions from
 `$JIRA_URL/rest/api/3/issue/{{TICKET_ID}}/transitions`. Automatically pick

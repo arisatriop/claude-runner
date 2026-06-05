@@ -46,7 +46,7 @@ func TestServer_BailsWhenShuttingDown(t *testing.T) {
 	s.sem <- struct{}{} // occupy the only slot so the run can't acquire one
 	cancel()            // simulate shutdown
 
-	body := `{"ticketId":"T","repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
+	body := `{"ticketId":"T","repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x","instruction":"do x"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	s.handleExecute(rec, req)
@@ -102,6 +102,50 @@ func TestServer_RejectsMissingRequiredFields(t *testing.T) {
 				t.Errorf("status = %d, want %d (body: %s)", rec.Code, http.StatusBadRequest, body)
 			}
 		})
+	}
+}
+
+// TestServer_AcceptsInstructionWithoutTicket verifies the decoupled input: a
+// free-form instruction with no ticketId is accepted (ticketId is now optional).
+func TestServer_AcceptsInstructionWithoutTicket(t *testing.T) {
+	// Use a cancelled runCtx with the only slot occupied so the dispatched run
+	// bails instead of shelling out to a real git clone.
+	svc := newService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), 1)
+	s.sem <- struct{}{}
+	cancel()
+
+	body := `{"repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x","instruction":"add a healthcheck endpoint"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.handleExecute(rec, req)
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d (instruction without ticket should be accepted)", rec.Code, http.StatusAccepted)
+	}
+	var resp model.Execution
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Instruction != "add a healthcheck endpoint" {
+		t.Errorf("instruction not round-tripped: %q", resp.Instruction)
+	}
+	if resp.TicketID != "" {
+		t.Errorf("ticketId = %q, want empty", resp.TicketID)
+	}
+	_ = s.WaitForRuns(2 * time.Second)
+}
+
+// TestServer_RejectsNoInstructionOrPrompt verifies a request with valid repo and
+// branches but neither instruction nor prompt is rejected.
+func TestServer_RejectsNoInstructionOrPrompt(t *testing.T) {
+	s := newServer(t)
+	body := `{"repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.handleExecute(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d (no instruction or prompt)", rec.Code, http.StatusBadRequest)
 	}
 }
 
