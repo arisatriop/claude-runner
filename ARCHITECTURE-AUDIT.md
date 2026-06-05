@@ -142,7 +142,7 @@ deployment as the recommended default.
 | O3 | **CI** (`.github/workflows`) | `gofmt -l`, `go vet`, `go build ./...`, `go test -race ./...`, and `golangci-lint` (v2, separate job) — all on every PR ✅. |
 | O4 | **Tests** (currently 0) | Start with pure functions: `buildPrompt`, `withGitHubAuth`, `repoName`, `extractID`, plus a `Repository` round-trip. |
 | O5 | **CONTRIBUTING.md + issue/PR templates** | Sets expectations; lowers the bar for first contributions. |
-| O6 | Dockerfile + (compose) | Reproducible run + the recommended sandboxed deployment from §3.1. |
+| O6 | Dockerfile + (compose) | Reproducible run + the recommended sandboxed deployment from §3.1. Dockerfile ✅ (Phase 1); `docker-compose.yml` ✅ (env_file + persistent volumes for DB/workspaces). |
 
 ---
 

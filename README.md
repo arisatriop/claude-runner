@@ -166,12 +166,20 @@ docker build -t claude-runner .
 docker run --rm -p 8081:8081 --env-file .env claude-runner
 ```
 
+Or with Compose (persists the SQLite DB and cloned repos on named volumes):
+
+```bash
+docker compose up --build      # reads .env
+docker compose down            # stop
+```
+
 The image bundles `git` and `gh`. It deliberately **does not** include the
 `claude` CLI, because that carries your Anthropic credentials. Provision it
 yourself — for example by extending the image to install and authenticate
-`claude`, or by mounting an authenticated CLI/config into the container — and
-make sure `claude` is on `PATH` inside the container. Keep the published port
-bound to a trusted network and set `API_TOKEN`.
+`claude`, or by mounting an authenticated CLI/config into the container (see the
+commented mount in `docker-compose.yml`) — and make sure `claude` is on `PATH`
+inside the container. Keep the published port bound to a trusted network and set
+`API_TOKEN`.
 
 ---
 
