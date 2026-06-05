@@ -5,12 +5,15 @@ import (
 	"testing"
 )
 
-func TestFor_SelectsGitHub(t *testing.T) {
+func TestFor_SelectsProvider(t *testing.T) {
 	if f := For("https://github.com/owner/repo.git"); f == nil || f.Name() != "github" {
 		t.Errorf("For(github url) = %v, want github forge", f)
 	}
-	if f := For("https://gitlab.com/owner/repo.git"); f != nil {
-		t.Errorf("For(gitlab url) = %v, want nil (no forge yet)", f)
+	if f := For("https://gitlab.com/owner/repo.git"); f == nil || f.Name() != "gitlab" {
+		t.Errorf("For(gitlab url) = %v, want gitlab forge", f)
+	}
+	if f := For("https://bitbucket.org/owner/repo.git"); f != nil {
+		t.Errorf("For(unknown host) = %v, want nil", f)
 	}
 }
 

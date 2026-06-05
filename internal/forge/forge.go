@@ -31,7 +31,7 @@ type Forge interface {
 }
 
 // registry holds the known forges, checked in order by For.
-var registry = []Forge{GitHub{}}
+var registry = []Forge{GitHub{}, GitLab{}}
 
 // For returns the forge that handles repoURL, or nil if none does (e.g. a plain
 // SSH remote git can clone generically without provider-specific auth).

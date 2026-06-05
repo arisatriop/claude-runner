@@ -123,7 +123,7 @@ Base path: `/api/v1`. When `API_TOKEN` is set, every request must carry
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `repoUrl` | string | ✓ | Repo to clone (HTTPS or SSH GitHub URL). |
+| `repoUrl` | string | ✓ | Repo to clone (HTTPS or SSH). The provider is picked from the host: GitHub (`GITHUB_TOKEN`) or GitLab (`GITLAB_TOKEN`). |
 | `originBranch` | string | ✓ | Base branch the work starts from. |
 | `featureBranch` | string | ✓ | Branch the PR is opened from. Must not be `main`/`master`. |
 | `instruction` | string | ✓† | Free-form description of the work. |
@@ -222,9 +222,12 @@ Claude Runner is early and evolving in the open. Near-term direction:
   secrets excluded from `git add -A`, repo-URL/branch validation, sandbox docs.
 - ✅ **Robustness:** graceful shutdown + run cancellation, startup reconciliation
   of interrupted runs, surfaced DB errors, bounded live-log broker, data-race fix.
-- 🔌 **Forge abstraction:** GitLab MR support alongside GitHub PRs.
-- ✍️ **Flexible input:** free-form natural-language instructions; optional `ticketId`.
-- 🏗️ **Architecture:** structured config + logging, repository interface, `/api/v1`.
+- ✅ **Forge abstraction:** provider picked from the repo URL; GitHub and GitLab
+  each follow their own PR/MR workflow behind one seam (GitLab is implemented but
+  not yet exercised against a live GitLab repo).
+- ✅ **Flexible input:** free-form instruction and/or structured prompt; optional
+  `ticketId` (populated from Jira when configured).
+- ✅ **Architecture:** structured config + logging, repository interface, `/api/v1`.
 
 Full detail and rationale: [`ARCHITECTURE-AUDIT.md`](ARCHITECTURE-AUDIT.md).
 
