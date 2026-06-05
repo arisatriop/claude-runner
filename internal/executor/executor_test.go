@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arisatriop/claude-runner/internal/forge"
 	"github.com/arisatriop/claude-runner/internal/model"
 )
 
@@ -65,7 +66,7 @@ func TestBuildPrompt_SubstitutesAndFormats(t *testing.T) {
 			Acceptances: nil,
 		},
 	}
-	out := buildPrompt(e, "/tmp/checkout")
+	out := buildPrompt(e, "/tmp/checkout", forge.GitHub{}.PRWorkflow())
 
 	mustContain := []string{
 		"PROJ-42",
@@ -92,13 +93,19 @@ func TestBuildPrompt_SubstitutesAndFormats(t *testing.T) {
 		t.Errorf("empty acceptances should render the none-provided placeholder")
 	}
 
+	// The forge's PR workflow must be injected at {{FORGE_PR_WORKFLOW}} (GitHub's
+	// fragment references the GitHub REST API), and the placeholder resolved.
+	if !strings.Contains(out, "api.github.com") {
+		t.Error("forge PR workflow not injected into the rendered prompt")
+	}
+
 	// Every known placeholder token must be substituted. (The template prose
 	// itself mentions a literal "{{ … }}" when describing placeholders, so we
 	// check for the specific tokens rather than the bare "{{" delimiter.)
 	placeholders := []string{
 		"{{TICKET_ID}}", "{{REPO_URL}}", "{{WORKSPACE_DIR}}",
 		"{{FEATURE_BRANCH}}", "{{ORIGIN_BRANCH}}", "{{INSTRUCTION}}",
-		"{{WHATS}}", "{{HOWS}}", "{{ACCEPTANCES}}",
+		"{{WHATS}}", "{{HOWS}}", "{{ACCEPTANCES}}", "{{FORGE_PR_WORKFLOW}}",
 	}
 	for _, p := range placeholders {
 		if strings.Contains(out, p) {
@@ -117,7 +124,7 @@ func TestBuildPrompt_InstructionAndNoTicket(t *testing.T) {
 		FeatureBranch: "feat/x",
 		Instruction:   "add a /healthz endpoint",
 	}
-	out := buildPrompt(e, "/tmp/checkout")
+	out := buildPrompt(e, "/tmp/checkout", forge.GitHub{}.PRWorkflow())
 
 	if !strings.Contains(out, "add a /healthz endpoint") {
 		t.Error("rendered prompt missing the instruction text")

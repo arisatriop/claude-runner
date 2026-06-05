@@ -1,12 +1,18 @@
 package forge
 
 import (
+	_ "embed"
 	"regexp"
 	"strings"
 )
 
 // GitHub is the v1 Forge implementation.
 type GitHub struct{}
+
+//go:embed templates/github-pr.md
+var githubPRWorkflow string
+
+func (GitHub) PRWorkflow() string { return githubPRWorkflow }
 
 func (GitHub) Name() string { return "github" }
 

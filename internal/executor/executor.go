@@ -105,8 +105,15 @@ func (e *Executor) Run(ctx context.Context, exec *model.Execution) {
 		return
 	}
 
+	// The PR/MR workflow instructions are provider-specific and supplied by the
+	// selected forge, so the prompt template stays provider-neutral.
+	prWorkflow := genericPRWorkflow
+	if f != nil {
+		prWorkflow = f.PRWorkflow()
+	}
+
 	e.store.UpdateStatus(exec.ID, model.StatusRunning)
-	if err := e.runClaude(ctx, f, repoPath, exec.ID, buildPrompt(exec, repoPath)); err != nil {
+	if err := e.runClaude(ctx, f, repoPath, exec.ID, buildPrompt(exec, repoPath, prWorkflow)); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}

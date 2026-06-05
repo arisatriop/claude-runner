@@ -59,3 +59,16 @@ func TestGitHub_CredentialHelperReferencesTokenByName(t *testing.T) {
 		t.Error("credential helper should read $GITHUB_TOKEN from the environment")
 	}
 }
+
+func TestGitHub_PRWorkflowIsGitHubSpecific(t *testing.T) {
+	wf := GitHub{}.PRWorkflow()
+	if wf == "" {
+		t.Fatal("PRWorkflow is empty")
+	}
+	// The embedded fragment is the GitHub PR instructions.
+	for _, want := range []string{"api.github.com", "gh pr create", "{{FEATURE_BRANCH}}"} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("PRWorkflow missing %q", want)
+		}
+	}
+}

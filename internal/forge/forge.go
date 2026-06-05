@@ -1,13 +1,13 @@
 // Package forge is the seam over a git hosting provider (GitHub today, GitLab
 // later). It captures everything provider-specific the runner needs: how to
-// normalize a clone URL, how git should authenticate, and how to recognize an
-// opened PR/MR URL in run output. Selection is by repo URL, so adding a provider
-// is one new Forge implementation registered here — no caller changes.
+// normalize a clone URL, how git should authenticate, how to recognize an opened
+// PR/MR URL in run output, and the PR/MR-opening workflow instructions injected
+// into the prompt. Selection is by repo URL, so adding a provider is one new
+// Forge implementation registered here — no caller and no prompt-template fork.
 //
-// Note: opening the PR/MR itself is still performed by the claude run (see the
-// runner-ship template); this interface intentionally does not yet drive PR
-// creation from Go. That fuller step is deferred until it can be verified
-// against a live repo.
+// The claude run still opens the PR/MR itself, following the provider-specific
+// PRWorkflow this package supplies; the runner does not drive PR creation from
+// Go (that conflicts with the in-run Jira "done" comment needing the PR URL).
 package forge
 
 // Forge abstracts a git hosting provider.
@@ -23,6 +23,11 @@ type Forge interface {
 	CredentialHelper() string
 	// DetectPRURL extracts an opened PR/MR URL from a line of run output, or "".
 	DetectPRURL(line string) string
+	// PRWorkflow returns the provider-specific Markdown instructions the claude
+	// run follows to open (or reuse) the PR/MR. Injected into the prompt template
+	// at {{FORGE_PR_WORKFLOW}}, so the template stays provider-neutral and adding
+	// a provider needs no template fork.
+	PRWorkflow() string
 }
 
 // registry holds the known forges, checked in order by For.
