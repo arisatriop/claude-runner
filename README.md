@@ -113,10 +113,11 @@ Base path: `/api/v1`. When `API_TOKEN` is set, every request must carry
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/executions` | Dispatch a new run. Returns the created execution. |
+| `POST` | `/executions` | Dispatch a new run. Returns `201 Created` with the execution and a `Location` header pointing at it. |
 | `GET`  | `/executions?ticketId=<id>` | List executions for a ticket. |
 | `GET`  | `/executions/{id}` | Fetch a single execution. |
 | `GET`  | `/executions/{id}/logs` | Stream logs (Server-Sent Events). |
+| `POST` | `/executions/{id}/cancel` | Stop an in-flight run (`202`). `409` if it is not running; `404` if unknown. |
 
 ### Request body (`POST /executions`)
 

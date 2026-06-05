@@ -18,11 +18,12 @@ import (
 
 // Defaults applied when the corresponding variable is unset.
 const (
-	defaultPort          = "8081"
-	defaultDBPath        = "claude-runner.db"
-	defaultWorkspacesDir = "~/workspaces"
-	defaultMaxConcurrent = 3
-	defaultClaudeTimeout = 30 * time.Minute
+	defaultPort             = "8081"
+	defaultDBPath           = "claude-runner.db"
+	defaultWorkspacesDir    = "~/workspaces"
+	defaultMaxConcurrent    = 3
+	defaultClaudeTimeout    = 30 * time.Minute
+	defaultJiraRepoURLField = "customfield_10100"
 )
 
 // Config holds all runtime configuration, loaded once at startup.
@@ -48,6 +49,9 @@ type Config struct {
 	JiraBaseURL  string
 	JiraEmail    string
 	JiraAPIToken string
+	// JiraRepoURLField is the Jira custom field id that holds a ticket's repo URL.
+	// Defaults to customfield_10100; override per-instance with JIRA_REPO_URL_FIELD.
+	JiraRepoURLField string
 }
 
 // Load reads optional .env files (without overriding already-set process env),
@@ -59,18 +63,19 @@ func Load(envFiles ...string) *Config {
 	}
 
 	cfg := &Config{
-		Port:          getenv("PORT", defaultPort),
-		APIToken:      os.Getenv("API_TOKEN"),
-		DBPath:        getenv("DB_PATH", defaultDBPath),
-		WorkspacesDir: expandHome(getenv("WORKSPACES_DIR", defaultWorkspacesDir)),
-		MaxConcurrent: defaultMaxConcurrent,
-		ClaudeTimeout: parseDuration(os.Getenv("CLAUDE_TIMEOUT"), defaultClaudeTimeout),
-		ClaudeModel:   firstNonEmpty(os.Getenv("CLAUDE_MODEL"), os.Getenv("ANTHROPIC_MODEL")),
-		GitHubToken:   os.Getenv("GITHUB_TOKEN"),
-		DatabaseURLRO: os.Getenv("DATABASE_URL_RO"),
-		JiraBaseURL:   os.Getenv("JIRA_BASE_URL"),
-		JiraEmail:     os.Getenv("JIRA_EMAIL"),
-		JiraAPIToken:  os.Getenv("JIRA_API_TOKEN"),
+		Port:             getenv("PORT", defaultPort),
+		APIToken:         os.Getenv("API_TOKEN"),
+		DBPath:           getenv("DB_PATH", defaultDBPath),
+		WorkspacesDir:    expandHome(getenv("WORKSPACES_DIR", defaultWorkspacesDir)),
+		MaxConcurrent:    defaultMaxConcurrent,
+		ClaudeTimeout:    parseDuration(os.Getenv("CLAUDE_TIMEOUT"), defaultClaudeTimeout),
+		ClaudeModel:      firstNonEmpty(os.Getenv("CLAUDE_MODEL"), os.Getenv("ANTHROPIC_MODEL")),
+		GitHubToken:      os.Getenv("GITHUB_TOKEN"),
+		DatabaseURLRO:    os.Getenv("DATABASE_URL_RO"),
+		JiraBaseURL:      os.Getenv("JIRA_BASE_URL"),
+		JiraEmail:        os.Getenv("JIRA_EMAIL"),
+		JiraAPIToken:     os.Getenv("JIRA_API_TOKEN"),
+		JiraRepoURLField: getenv("JIRA_REPO_URL_FIELD", defaultJiraRepoURLField),
 	}
 	return cfg
 }

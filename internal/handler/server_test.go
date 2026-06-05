@@ -51,8 +51,11 @@ func TestServer_BailsWhenShuttingDown(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.handleExecute(rec, req)
 
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusAccepted)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if loc := rec.Header().Get("Location"); loc == "" {
+		t.Error("expected a Location header on 201")
 	}
 	if !s.WaitForRuns(2 * time.Second) {
 		t.Fatal("run goroutine did not drain — it likely blocked instead of bailing")
@@ -121,8 +124,8 @@ func TestServer_AcceptsInstructionWithoutTicket(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.handleExecute(rec, req)
 
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want %d (instruction without ticket should be accepted)", rec.Code, http.StatusAccepted)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d (instruction without ticket should be accepted)", rec.Code, http.StatusCreated)
 	}
 	var resp model.Execution
 	json.Unmarshal(rec.Body.Bytes(), &resp)
@@ -147,6 +150,51 @@ func TestServer_RejectsNoInstructionOrPrompt(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d (no instruction or prompt)", rec.Code, http.StatusBadRequest)
 	}
+}
+
+// TestServer_Cancel covers the cancel endpoint: 404 for an unknown id, 409 for a
+// known-but-not-running execution, and 202 + an invoked cancel for a running one.
+func TestServer_Cancel(t *testing.T) {
+	ctx := context.Background()
+	svc := newService(t)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), 1)
+
+	// Unknown id → 404.
+	rec := httptest.NewRecorder()
+	s.handleCancel(rec, cancelReq("missing"))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown id status = %d, want 404", rec.Code)
+	}
+
+	// Known but not running → 409.
+	svc.Save(ctx, &model.Execution{ID: "e1", Status: model.StatusDone, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	rec = httptest.NewRecorder()
+	s.handleCancel(rec, cancelReq("e1"))
+	if rec.Code != http.StatusConflict {
+		t.Errorf("not-running status = %d, want 409", rec.Code)
+	}
+
+	// Running (cancel registered) → 202 and the cancel func is invoked.
+	svc.Save(ctx, &model.Execution{ID: "e2", Status: model.StatusRunning, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	cancelled := make(chan struct{})
+	s.register("e2", func() { close(cancelled) })
+	rec = httptest.NewRecorder()
+	s.handleCancel(rec, cancelReq("e2"))
+	if rec.Code != http.StatusAccepted {
+		t.Errorf("running status = %d, want 202", rec.Code)
+	}
+	select {
+	case <-cancelled:
+	default:
+		t.Error("cancel function was not invoked")
+	}
+}
+
+// cancelReq builds a request with the {id} path value set, as the router would.
+func cancelReq(id string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions/"+id+"/cancel", nil)
+	req.SetPathValue("id", id)
+	return req
 }
 
 // TestServer_RoutesAuthAndRequestID exercises the full middleware chain: an

@@ -1,29 +1,33 @@
+// Package jira is an optional ticket input provider. It is not wired into the
+// server yet (see ARCHITECTURE-AUDIT A8); it will populate a run's instruction
+// from a ticket once the input-provider seam lands. Configuration — including
+// which custom field carries the repo URL — comes from config, never the
+// environment directly.
 package jira
 
 import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
+
+	"github.com/arisatriop/claude-runner/internal/config"
 )
 
-// customFieldRepoURL is the Jira custom field ID for repo_url.
-// Find the actual ID via: GET /rest/api/2/field
-const customFieldRepoURL = "customfield_10100"
-
 type Client struct {
-	baseURL string
-	email   string
-	token   string
-	http    *http.Client
+	baseURL      string
+	email        string
+	token        string
+	repoURLField string // Jira custom field id holding the repo URL
+	http         *http.Client
 }
 
-func New() *Client {
+func New(cfg *config.Config) *Client {
 	return &Client{
-		baseURL: os.Getenv("JIRA_BASE_URL"),
-		email:   os.Getenv("JIRA_EMAIL"),
-		token:   os.Getenv("JIRA_API_TOKEN"),
-		http:    &http.Client{},
+		baseURL:      cfg.JiraBaseURL,
+		email:        cfg.JiraEmail,
+		token:        cfg.JiraAPIToken,
+		repoURLField: cfg.JiraRepoURLField,
+		http:         &http.Client{},
 	}
 }
 
@@ -36,8 +40,8 @@ type Issue struct {
 }
 
 type rawIssue struct {
-	Key    string                 `json:"key"`
-	Fields map[string]interface{} `json:"fields"`
+	Key    string         `json:"key"`
+	Fields map[string]any `json:"fields"`
 }
 
 func (c *Client) GetIssue(ticketID string) (*Issue, error) {
@@ -68,9 +72,11 @@ func (c *Client) GetIssue(ticketID string) (*Issue, error) {
 	if s, ok := raw.Fields["summary"].(string); ok {
 		issue.Fields.Summary = s
 	}
-	if v, ok := raw.Fields[customFieldRepoURL]; ok && v != nil {
-		if s, ok := v.(string); ok {
-			issue.Fields.RepoURL = s
+	if c.repoURLField != "" {
+		if v, ok := raw.Fields[c.repoURLField]; ok && v != nil {
+			if s, ok := v.(string); ok {
+				issue.Fields.RepoURL = s
+			}
 		}
 	}
 	return issue, nil
