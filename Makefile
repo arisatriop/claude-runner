@@ -1,10 +1,14 @@
-.PHONY: build run test vet fmt fmt-check lint check
+.PHONY: build run dev test vet fmt fmt-check lint check
 
 build:
 	go build ./...
 
 run:
 	go run ./cmd
+
+# Live-reload dev server (requires air: go install github.com/air-verse/air@latest)
+dev:
+	air
 
 test:
 	go test ./...
