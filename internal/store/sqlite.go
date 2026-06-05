@@ -261,6 +261,24 @@ func (s *SQLite) ListByTicket(ctx context.Context, ticketID string) ([]*model.Ex
 	return out, rows.Err()
 }
 
+func (s *SQLite) ListAll(ctx context.Context, limit int) ([]*model.Execution, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+execColumns+` FROM executions ORDER BY created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: list all: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*model.Execution
+	for rows.Next() {
+		e, err := scanExecution(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (s *SQLite) UpdateStatus(ctx context.Context, id, status string) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE executions SET status = ?, updated_at = ? WHERE id = ?`, status, time.Now(), id)

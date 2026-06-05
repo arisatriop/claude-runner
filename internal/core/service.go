@@ -39,6 +39,11 @@ func (s *Service) GetByTicketID(ctx context.Context, ticketID string) ([]*model.
 	return s.repo.ListByTicket(ctx, ticketID)
 }
 
+// GetAll returns up to limit executions across all tickets, newest first.
+func (s *Service) GetAll(ctx context.Context, limit int) ([]*model.Execution, error) {
+	return s.repo.ListAll(ctx, limit)
+}
+
 // UpdateStatus persists the new status and broadcasts a "status" event. The
 // write uses a background context so it survives a cancelled/shutting-down run —
 // a run being torn down must still record its terminal state.

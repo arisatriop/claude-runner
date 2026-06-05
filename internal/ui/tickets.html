@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Run Claude · Tickets</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config={darkMode:'class'}</script>
+  <script>(function(){var t=localStorage.getItem('cr-theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');})()</script>
+  <style>
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .spin{animation:spin .7s linear infinite}
+    .row-in{animation:rowin .18s ease-out both}
+    @keyframes rowin{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+  </style>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 min-h-screen text-gray-900 dark:text-gray-100">
+
+<div class="max-w-6xl mx-auto px-6 py-8">
+
+  <!-- Top nav -->
+  <div class="flex items-center justify-between mb-6">
+    <a href="/" class="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-blue-600 transition-colors group">
+      <svg class="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+      </svg>
+      Back to Board
+    </a>
+    <button onclick="toggleTheme()" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title="Toggle dark mode">
+      <svg class="w-4 h-4 text-gray-500 dark:text-gray-400 dark:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
+      <svg class="w-4 h-4 text-gray-500 dark:text-gray-400 hidden dark:block" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+    </button>
+  </div>
+
+  <!-- Header -->
+  <div class="flex items-start justify-between gap-4 mb-6">
+    <div>
+      <div class="flex items-center gap-2 mb-1">
+        <svg class="w-5 h-5 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3l14 9-14 9V3z"/></svg>
+        <span class="text-xs font-medium bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded-full">Jira</span>
+      </div>
+      <h1 class="text-2xl font-bold">New Execution</h1>
+      <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Pick a ticket to run Claude on, or start without one.</p>
+    </div>
+    <button onclick="openBlankModal()"
+            class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm hover:border-violet-400 hover:text-violet-600 transition-colors">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+      Without Ticket
+    </button>
+  </div>
+
+  <!-- Filters — single line: Project › Board › Status, plus Issue text + Assignee -->
+  <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-3 mb-4">
+    <div class="flex flex-wrap items-center gap-2">
+      <select id="f-project" onchange="onProjectChange()" title="Project"
+              class="flex-1 min-w-[130px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+        <option value="">All Projects</option>
+      </select>
+      <select id="f-board" onchange="onBoardChange()" disabled title="Board (pick a project first)"
+              class="flex-1 min-w-[120px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+        <option value="">All Boards</option>
+      </select>
+      <input id="f-issue" type="text" placeholder="Issue — key or text" onkeydown="if(event.key==='Enter')search()" title="Issue"
+             class="flex-1 min-w-[150px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-400" />
+      <select id="f-status" onchange="search()" disabled title="Status (pick a board first)"
+              class="flex-1 min-w-[120px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+        <option value="">All Status</option>
+      </select>
+      <select id="f-assignee" onchange="search()" disabled title="Assignee (pick a project first)"
+              class="flex-1 min-w-[140px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+        <option value="">All Assignees</option>
+      </select>
+      <button onclick="search()"
+              class="flex-none inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/></svg>
+        Search
+      </button>
+    </div>
+  </div>
+
+  <p id="ticket-count" class="text-sm text-gray-500 dark:text-gray-400 mb-3"></p>
+
+  <!-- States -->
+  <div id="loading" class="hidden flex-col items-center justify-center gap-3 py-20 text-gray-400 dark:text-gray-500">
+    <svg class="w-7 h-7 spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/></svg>
+    <p class="text-sm">Searching tickets…</p>
+  </div>
+
+  <div id="empty" class="hidden text-center py-20 text-gray-400 dark:text-gray-500">
+    <svg class="w-12 h-12 mx-auto mb-4 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7"/></svg>
+    <p id="empty-text" class="text-sm font-medium">Set filters and hit Search</p>
+  </div>
+
+  <!-- Ticket list -->
+  <div id="list" class="space-y-1.5"></div>
+
+</div>
+
+<!-- Run / Confirm modal -->
+<div id="run-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+  <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-lg border border-gray-200 dark:border-gray-700">
+    <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-gray-700">
+      <div class="flex items-center gap-2">
+        <svg class="w-5 h-5 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3l14 9-14 9V3z"/></svg>
+        <div>
+          <h2 class="text-base font-semibold">Are you ready to execute?</h2>
+          <p id="run-ticket-label" class="text-xs font-mono text-violet-600 dark:text-violet-400 mt-0.5"></p>
+        </div>
+      </div>
+      <button onclick="closeRunModal()" class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="px-6 py-4 space-y-3">
+      <div id="run-summary-box" class="hidden rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20 px-3 py-2.5">
+        <p id="run-summary" class="text-sm text-gray-700 dark:text-gray-300"></p>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Repo URL <span class="text-violet-500">*</span></label>
+        <input id="run-repo" type="text" placeholder="https://github.com/org/repo.git"
+               class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500 placeholder-gray-400" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Base Branch <span class="text-violet-500">*</span></label>
+          <input id="run-base" type="text" value="main"
+                 class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Feature Branch <span class="text-violet-500">*</span></label>
+          <input id="run-feature" type="text" placeholder="feature/my-task"
+                 class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500" />
+        </div>
+      </div>
+      <div id="run-instruction-wrap" class="hidden">
+        <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Instruction</label>
+        <textarea id="run-instruction" rows="3" placeholder="Describe the work you want Claude to do…"
+                  class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500 placeholder-gray-400 resize-y"></textarea>
+      </div>
+      <div id="run-error" class="hidden rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-400"></div>
+    </div>
+    <div class="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-100 dark:border-gray-700">
+      <button onclick="closeRunModal()" class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors">Cancel</button>
+      <button id="run-submit" onclick="execute()" class="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-violet-600 hover:bg-violet-700 text-white rounded-lg transition-colors">
+        <svg id="run-spinner" class="hidden w-4 h-4 spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"/></svg>
+        <svg id="run-play" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3l14 9-14 9V3z"/></svg>
+        <span id="run-btn-label">Execute</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ── shared helpers ──────────────────────────────────────────────────────────
+function token(){ return localStorage.getItem('cr-token') || ''; }
+function authHeaders(){ return token() ? {Authorization:'Bearer '+token()} : {}; }
+function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function toggleTheme(){
+  const d = document.documentElement.classList.toggle('dark');
+  localStorage.setItem('cr-theme', d ? 'dark' : 'light');
+}
+
+const el = id => document.getElementById(id);
+const statusPill = {
+  'to do':'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300',
+  'in progress':'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
+  'in review':'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300',
+  'awaiting for ai agent':'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300',
+  'done':'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+};
+function pillClass(status){
+  return statusPill[(status||'').toLowerCase()] || 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300';
+}
+
+// ── cascading filters: project → (board, assignee); board → status ──────────
+let currentProjectKey = '';
+
+async function loadProjects(){
+  try{
+    const r = await fetch('/api/v1/jira/projects', {headers:authHeaders()});
+    const projects = r.ok ? await r.json() : [];
+    el('f-project').innerHTML = '<option value="">All Projects</option>' +
+      (projects||[]).map(p => `<option value="${esc(p.key)}">${esc(p.key)} — ${esc(p.name)}</option>`).join('');
+  }catch(e){}
+}
+
+function resetBoard(){    el('f-board').innerHTML    = '<option value="">All Boards</option>';    el('f-board').disabled    = true; }
+function resetStatus(){   el('f-status').innerHTML   = '<option value="">All Status</option>';   el('f-status').disabled   = true; }
+function resetAssignee(){ el('f-assignee').innerHTML = '<option value="">All Assignees</option>'; el('f-assignee').disabled = true; }
+
+async function onProjectChange(){
+  currentProjectKey = el('f-project').value;
+  resetBoard();
+  resetStatus();
+  resetAssignee();
+  if(currentProjectKey){
+    await Promise.all([loadBoards(currentProjectKey), loadAssignees(currentProjectKey)]);
+  }
+  search();
+}
+
+async function loadBoards(projectKey){
+  try{
+    const r = await fetch('/api/v1/jira/boards?project='+encodeURIComponent(projectKey), {headers:authHeaders()});
+    const boards = r.ok ? await r.json() : [];
+    el('f-board').innerHTML = '<option value="">All Boards</option>' +
+      (boards||[]).map(b => `<option value="${b.id}">${esc(b.name)}${b.type?' · '+esc(b.type):''}</option>`).join('');
+    el('f-board').disabled = false;
+  }catch(e){}
+}
+
+async function loadAssignees(projectKey){
+  try{
+    const r = await fetch('/api/v1/jira/assignees?project='+encodeURIComponent(projectKey), {headers:authHeaders()});
+    const users = r.ok ? await r.json() : [];
+    el('f-assignee').innerHTML = '<option value="">All Assignees</option>' +
+      (users||[]).map(u => `<option value="${esc(u.accountId)}">${esc(u.displayName)}</option>`).join('');
+    el('f-assignee').disabled = false;
+  }catch(e){}
+}
+
+async function onBoardChange(){
+  resetStatus();
+  if(el('f-board').value && currentProjectKey){
+    await loadStatuses(currentProjectKey);
+  }
+  search();
+}
+
+async function loadStatuses(projectKey){
+  try{
+    const r = await fetch('/api/v1/jira/statuses?project='+encodeURIComponent(projectKey), {headers:authHeaders()});
+    const statuses = r.ok ? await r.json() : [];
+    el('f-status').innerHTML = '<option value="">All Status</option>' +
+      (statuses||[]).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+    el('f-status').disabled = false;
+  }catch(e){}
+}
+
+// ── search ──────────────────────────────────────────────────────────────────
+function show(id){ ['loading','empty','list'].forEach(x=>{ el(x).classList.toggle('hidden', x!==id); }); el('loading').classList.toggle('flex', id==='loading'); }
+
+async function search(){
+  const params = new URLSearchParams();
+  const set=(k,v)=>{ if(v) params.set(k,v); };
+  set('project',  el('f-project').value.trim());
+  set('board',    el('f-board').value.trim());
+  set('text',     el('f-issue').value.trim());
+  set('status',   el('f-status').value);
+  set('assignee', el('f-assignee').value);
+
+  el('ticket-count').textContent = '';
+  show('loading');
+  try{
+    const r = await fetch('/api/v1/tickets?'+params.toString(), {headers:authHeaders()});
+    const tickets = r.ok ? await r.json() : [];
+    render(tickets || []);
+  }catch(e){
+    render([]);
+    el('empty-text').textContent = 'Failed to load tickets';
+  }
+}
+
+function render(tickets){
+  if(!tickets.length){
+    el('list').innerHTML = '';
+    el('empty-text').textContent = 'No tickets found';
+    el('ticket-count').textContent = '';
+    show('empty');
+    return;
+  }
+  el('ticket-count').textContent = tickets.length + ' ticket' + (tickets.length>1?'s':'');
+  el('list').innerHTML = tickets.map(rowHTML).join('');
+  show('list');
+  // wire run buttons
+  el('list').querySelectorAll('[data-run]').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+      e.stopPropagation();
+      openRunModal(btn.dataset.key, btn.dataset.summary, btn.dataset.repo);
+    });
+  });
+}
+
+function rowHTML(t){
+  const sp = t.storyPoints
+    ? '<span class="text-xs font-semibold w-12 text-right text-purple-600 dark:text-purple-400 flex-shrink-0">'+t.storyPoints+'</span>'
+    : '<span class="text-xs w-12 text-right text-gray-300 dark:text-gray-600 flex-shrink-0">—</span>';
+  const assignee = t.assignee
+    ? esc(t.assignee)
+    : '<span class="text-gray-300 dark:text-gray-600">Unassigned</span>';
+  return `<div class="row-in flex items-center gap-3 px-4 py-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 hover:border-blue-200 dark:hover:border-blue-500 hover:shadow-sm transition-all">
+    <span class="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 w-24 flex-shrink-0">${esc(t.key)}</span>
+    <span class="text-xs font-medium px-2 py-0.5 rounded-full flex-shrink-0 ${pillClass(t.status)}">${esc(t.status||'—')}</span>
+    <span class="text-sm text-gray-800 dark:text-gray-200 flex-1 min-w-0 truncate" title="${esc(t.summary||'')}">${esc(t.summary||'—')}</span>
+    <span class="text-xs text-gray-500 dark:text-gray-400 w-36 text-right truncate flex-shrink-0">${assignee}</span>
+    ${sp}
+    <button data-run data-key="${esc(t.key)}" data-summary="${esc(t.summary||'')}" data-repo="${esc(t.repoUrl||'')}"
+            class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-violet-600 dark:text-violet-300 bg-violet-50 dark:bg-violet-900/30 hover:bg-violet-100 dark:hover:bg-violet-900/50 transition-colors" title="Run Claude on ${esc(t.key)}">
+      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3l14 9-14 9V3z"/></svg>
+      Run
+    </button>
+    <a href="/executions/ticket/${encodeURIComponent(t.key)}?from=tickets"
+       class="flex-shrink-0 p-1.5 rounded-lg text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors" title="View execution logs">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h10"/></svg>
+    </a>
+  </div>`;
+}
+
+// ── run / confirm modal ──────────────────────────────────────────────────────
+let runTicketKey = '';
+
+function openRunModal(key, summary, repo){
+  runTicketKey = key || '';
+  el('run-ticket-label').textContent = key || '';
+  if(summary){
+    el('run-summary').textContent = summary;
+    el('run-summary-box').classList.remove('hidden');
+  } else {
+    el('run-summary-box').classList.add('hidden');
+  }
+  el('run-instruction-wrap').classList.toggle('hidden', !!key); // ticket runs derive instruction from Jira
+  el('run-repo').value    = repo || '';
+  el('run-base').value    = 'main';
+  el('run-feature').value = key ? 'feature/'+key.toLowerCase() : '';
+  el('run-error').classList.add('hidden');
+  el('run-modal').classList.remove('hidden');
+}
+function openBlankModal(){ openRunModal('', '', ''); }
+function closeRunModal(){ el('run-modal').classList.add('hidden'); }
+el('run-modal').addEventListener('click', e=>{ if(e.target===el('run-modal')) closeRunModal(); });
+
+function setRunBusy(b){
+  el('run-submit').disabled = b;
+  el('run-spinner').classList.toggle('hidden', !b);
+  el('run-play').classList.toggle('hidden', b);
+  el('run-btn-label').textContent = b ? 'Executing…' : 'Execute';
+}
+
+async function execute(){
+  const repo    = el('run-repo').value.trim();
+  const base    = el('run-base').value.trim();
+  const feature = el('run-feature').value.trim();
+  const instr   = el('run-instruction').value.trim();
+  if(!repo || !base || !feature){
+    el('run-error').textContent = 'Repo URL, Base Branch, and Feature Branch are required.';
+    el('run-error').classList.remove('hidden');
+    return;
+  }
+  el('run-error').classList.add('hidden');
+  setRunBusy(true);
+
+  const body = {repoUrl:repo, originBranch:base, featureBranch:feature};
+  if(runTicketKey) body.ticketId = runTicketKey;
+  if(!runTicketKey && instr) body.instruction = instr;
+
+  try{
+    const r = await fetch('/api/v1/executions', {
+      method:'POST',
+      headers:{...authHeaders(),'Content-Type':'application/json'},
+      body:JSON.stringify(body),
+    });
+    if(!r.ok){
+      el('run-error').textContent = (await r.text()) || ('HTTP '+r.status);
+      el('run-error').classList.remove('hidden');
+      setRunBusy(false);
+      return;
+    }
+    const e = await r.json();
+    // straight to the live log-history page (back → ticket list)
+    window.location.href = '/executions/' + e.id + '?from=tickets';
+  }catch(ex){
+    el('run-error').textContent = 'Network error: '+ex.message;
+    el('run-error').classList.remove('hidden');
+    setRunBusy(false);
+  }
+}
+
+// ── init ─────────────────────────────────────────────────────────────────────
+(async function init(){
+  await loadProjects();
+
+  const q = new URLSearchParams(window.location.search);
+  const project = q.get('project');
+  if(project){
+    el('f-project').value = project;
+    await onProjectChange();   // loads boards + runs the default search
+  } else {
+    search();                  // default: first few tickets
+  }
+
+  // deep-link: /tickets?run=KEY&repo=...&summary=...  → open the confirm modal
+  const runKey = q.get('run');
+  if(runKey){
+    openRunModal(runKey, q.get('summary') || '', q.get('repo') || '');
+  }
+})();
+</script>
+</body>
+</html>

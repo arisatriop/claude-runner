@@ -32,6 +32,8 @@ type Repository interface {
 	AppendLog(ctx context.Context, id string, ev model.LogEvent) error
 	// LogHistory returns all persisted events for an execution, in order.
 	LogHistory(ctx context.Context, id string) ([]model.LogEvent, error)
+	// ListAll returns the most recent executions across all tickets, newest first.
+	ListAll(ctx context.Context, limit int) ([]*model.Execution, error)
 	// ReconcileInterrupted marks executions left in a non-terminal state by a
 	// previous (crashed/killed) process as failed, appending an explanatory log
 	// and a status event to each. Returns the reconciled execution ids.

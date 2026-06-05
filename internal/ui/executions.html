@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Execution Logs · Claude Runner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config={darkMode:'class'}</script>
+  <script>(function(){var t=localStorage.getItem('cr-theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');})()</script>
+  <style>
+    @keyframes log-fade-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+    @keyframes cursor-blink{0%,100%{opacity:0}50%{opacity:1}}
+    @keyframes bar-slide{0%{transform:translateX(-100%)}100%{transform:translateX(500%)}}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .spin{animation:spin .7s linear infinite}
+    .log-line{animation:log-fade-in .12s ease-out both;line-height:1.6;margin-bottom:.9em;white-space:pre-wrap;word-break:break-word}
+    .log-cursor::after{content:'...';display:inline-block;animation:cursor-blink 1.2s ease-in-out infinite;color:#a78bfa;margin-left:2px;letter-spacing:1px}
+    .log-bar-inner{animation:bar-slide 1.6s linear infinite}
+    .log-err{color:#f87171}.log-warn{color:#fbbf24}.log-ok{color:#34d399}.log-dim{color:#6b7280}.log-cmd{color:#60a5fa}
+  </style>
+</head>
+<body class="min-h-screen bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 font-sans">
+  <div class="max-w-4xl mx-auto px-4 py-8">
+
+    <!-- Header -->
+    <div class="flex items-center gap-3 mb-6">
+      <a id="back-link" href="/tickets" class="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-blue-600 transition-colors group">
+        <svg class="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+        <span id="back-label">Tickets</span>
+      </a>
+      <span class="text-gray-300 dark:text-gray-600">/</span>
+      <span id="breadcrumb" class="text-sm font-mono font-semibold text-blue-500"></span>
+      <div class="ml-auto flex items-center gap-2">
+        <select id="exec-select" class="hidden text-xs border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-lg px-2 py-1.5 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500" onchange="loadExecution(this.value)"></select>
+        <button id="cancel-btn" onclick="cancelRun()" class="hidden inline-flex items-center gap-1 text-xs font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg px-2.5 py-1.5 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+          Cancel
+        </button>
+        <span id="status-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400">loading…</span>
+        <button onclick="toggleTheme()" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="Toggle dark mode">
+          <svg class="w-4 h-4 text-gray-500 dark:text-gray-400 dark:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
+          <svg class="w-4 h-4 text-gray-500 dark:text-gray-400 hidden dark:block" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Empty state -->
+    <div id="no-executions" class="hidden text-center py-20">
+      <p class="text-gray-500 dark:text-gray-400 font-medium mb-1">No executions found</p>
+      <p class="text-sm text-gray-400 dark:text-gray-500">Run Claude on this ticket to see logs here.</p>
+      <a id="back-link2" href="/tickets" class="inline-block mt-4 text-sm text-blue-600 hover:underline">← Back</a>
+    </div>
+
+    <!-- Content -->
+    <div id="exec-content" class="hidden">
+
+      <!-- Metadata card -->
+      <div class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl p-5 mb-5">
+        <div class="grid grid-cols-2 gap-x-8 gap-y-4 text-sm">
+          <div class="min-w-0">
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Repository</div>
+            <div id="meta-repo" class="font-mono truncate">—</div>
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Created</div>
+            <div id="meta-created">—</div>
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Base Branch</div>
+            <div id="meta-base" class="font-mono truncate">—</div>
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Feature Branch</div>
+            <div id="meta-feature" class="font-mono truncate">—</div>
+          </div>
+          <div id="ticket-row" class="hidden min-w-0">
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Ticket</div>
+            <div id="meta-ticket" class="font-mono">—</div>
+          </div>
+          <div id="pr-row" class="hidden col-span-2 min-w-0">
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Pull Request</div>
+            <a id="pr-link" href="#" target="_blank" rel="noopener" class="text-violet-600 dark:text-violet-400 hover:underline font-mono text-xs break-all">View PR →</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Log area -->
+      <div class="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden">
+        <div class="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-medium">Logs</h2>
+            <span id="stream-dot" class="hidden w-2 h-2 rounded-full bg-violet-500 animate-pulse"></span>
+          </div>
+          <div class="flex items-center gap-3">
+            <button id="copy-btn" onclick="copyLogs()" class="text-xs text-gray-400 hover:text-blue-500 transition-colors">Copy</button>
+            <span id="log-status" class="text-xs text-gray-400">Connecting…</span>
+          </div>
+        </div>
+        <div id="log-progress" class="hidden relative h-0.5 bg-gray-200 dark:bg-gray-800 overflow-hidden">
+          <div class="log-bar-inner absolute inset-y-0 left-0 w-1/4 bg-violet-500 rounded-full"></div>
+        </div>
+        <div id="log-area" class="font-mono text-xs text-gray-100 bg-gray-950 p-4 h-[32rem] overflow-y-auto leading-relaxed m-0"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+  'use strict';
+
+  // ── helpers ─────────────────────────────────────────────────────────────────
+  function token(){ return localStorage.getItem('cr-token') || ''; }
+  function authHeaders(){ return token() ? {Authorization:'Bearer '+token()} : {}; }
+  function toggleTheme(){
+    const d = document.documentElement.classList.toggle('dark');
+    localStorage.setItem('cr-theme', d ? 'dark' : 'light');
+  }
+  const el = id => document.getElementById(id);
+
+  // ── route parsing: /executions/{id}  or  /executions/ticket/{key} ───────────
+  const parts = window.location.pathname.split('/').filter(Boolean); // ["executions", ...]
+  const isTicket = parts[1] === 'ticket';
+  const routeKey = isTicket ? decodeURIComponent(parts.slice(2).join('/')) : null;
+  const routeId  = isTicket ? null : decodeURIComponent(parts[1] || '');
+
+  let allExecutions = [];
+  let currentReader = null;
+  let activeExecId  = null;
+
+  document.title = isTicket ? ('Executions · ' + routeKey) : 'Execution Logs';
+  el('breadcrumb').textContent = isTicket ? routeKey : (routeId ? routeId.slice(0,8)+'…' : '');
+
+  // back target depends on where we came from: board card vs. ticket list
+  (function(){
+    const from = new URLSearchParams(window.location.search).get('from');
+    const back = from === 'tickets' ? {href:'/tickets', label:'Tickets'} : {href:'/', label:'Board'};
+    el('back-link').href = back.href;
+    el('back-label').textContent = back.label;
+    el('back-link2').href = back.href;
+    el('back-link2').textContent = '← Back to ' + back.label.toLowerCase();
+  })();
+
+  // ── status badge ────────────────────────────────────────────────────────────
+  const statusColors = {
+    pending:'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400',
+    queued: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+    cloning:'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+    running:'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400',
+    done:   'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
+    failed: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+  };
+  const LIVE = new Set(['pending','queued','cloning','running']);
+  function setStatus(s){
+    const badge = el('status-badge');
+    badge.textContent = s;
+    badge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ' +
+      (statusColors[s] || 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400');
+    el('cancel-btn').classList.toggle('hidden', !LIVE.has(s));
+  }
+
+  function showPR(url){
+    if(!url) return;
+    el('pr-row').classList.remove('hidden');
+    const link = el('pr-link');
+    link.href = url;
+    link.textContent = url;
+  }
+
+  // ── log rendering ─────────────────────────────────────────────────────────
+  let cursorEl = null;
+  function stripAnsi(s){ return s.replace(/\x1b\[[0-9;]*[mGKHF]/g,''); }
+  function lineClass(text){
+    const t = text.toLowerCase();
+    if(/[✓✔]|success|done|completed|passed|\bno errors?\b/.test(t)) return 'log-ok';
+    if(/[✗✘]|\bfailed\b|\bfatal\b|error:|err:|\berror\b/.test(t))  return 'log-err';
+    if(/warn(ing)?/.test(t))      return 'log-warn';
+    if(/^\s*(\$|>)\s/.test(text)) return 'log-cmd';
+    if(/^(debug|\s*\/\/)/.test(t))return 'log-dim';
+    return '';
+  }
+  function removeCursor(){ if(cursorEl && cursorEl.parentNode){ cursorEl.parentNode.removeChild(cursorEl); cursorEl=null; } }
+  function appendLine(text){
+    removeCursor();
+    const stripped = stripAnsi(text);
+    if(!stripped.trim()) return;
+    if(/^tool:\s+\S+\s*$/.test(stripped.trim())) return;
+    const area = el('log-area');
+    const line = document.createElement('div');
+    const cls = lineClass(stripped);
+    line.className = 'log-line' + (cls ? ' '+cls : '');
+    line.textContent = stripped;
+    area.appendChild(line);
+    cursorEl = document.createElement('div');
+    cursorEl.className = 'log-cursor';
+    area.appendChild(cursorEl);
+    area.scrollTop = area.scrollHeight;
+  }
+  function copyLogs(){
+    const text = [...el('log-area').querySelectorAll('.log-line')].map(l=>l.textContent).join('\n');
+    navigator.clipboard.writeText(text).catch(()=>{});
+    const b = el('copy-btn'); b.textContent = 'Copied'; setTimeout(()=>b.textContent='Copy', 1200);
+  }
+
+  function startStreaming(){
+    el('stream-dot').classList.remove('hidden');
+    el('log-progress').classList.remove('hidden');
+    el('log-status').textContent = 'Streaming…';
+  }
+  function stopStreaming(msg){
+    el('stream-dot').classList.add('hidden');
+    el('log-progress').classList.add('hidden');
+    removeCursor();
+    el('log-status').textContent = msg;
+  }
+
+  // ── load one execution (metadata + live log stream) ─────────────────────────
+  async function loadExecution(execID){
+    if(currentReader){ try{ currentReader.cancel(); }catch(e){} currentReader=null; }
+    activeExecId = execID;
+
+    let exec = allExecutions.find(e => e.id === execID);
+    if(!exec){
+      try{
+        const r = await fetch('/api/v1/executions/'+execID, {headers:authHeaders()});
+        if(r.ok) exec = await r.json();
+      }catch(e){}
+    }
+    if(!exec){ el('log-status').textContent = 'Not found'; return; }
+
+    el('meta-repo').textContent    = exec.repoUrl || '—';
+    el('meta-repo').title          = exec.repoUrl || '';
+    el('meta-base').textContent    = exec.originBranch || '—';
+    el('meta-feature').textContent = exec.featureBranch || '—';
+    el('meta-created').textContent = exec.createdAt ? new Date(exec.createdAt).toLocaleString() : '—';
+    if(exec.ticketId){
+      el('ticket-row').classList.remove('hidden');
+      el('meta-ticket').textContent = exec.ticketId;
+    } else {
+      el('ticket-row').classList.add('hidden');
+    }
+    el('pr-row').classList.add('hidden');
+    setStatus(exec.status || 'unknown');
+    if(exec.prUrl) showPR(exec.prUrl);
+
+    el('log-area').innerHTML = '';
+    cursorEl = null;
+    el('log-status').textContent = 'Connecting…';
+
+    streamLogs(execID);
+  }
+
+  // fetch-based SSE reader (sends the bearer token, which EventSource can't)
+  async function streamLogs(execID){
+    try{
+      const r = await fetch('/api/v1/executions/'+execID+'/logs', {headers:authHeaders()});
+      if(!r.ok || !r.body){ el('log-status').textContent = 'Failed'; return; }
+      const reader = r.body.getReader();
+      currentReader = reader;
+      const dec = new TextDecoder();
+      let buf = '', evType = 'message', dataLines = [];
+
+      const dispatch = () => {
+        const data = dataLines.join('\n');
+        dataLines = [];
+        if(evType === 'log'){ startStreaming(); appendLine(data); }
+        else if(evType === 'status'){
+          setStatus(data);
+          if(data === 'done' || data === 'failed'){
+            try{ reader.cancel(); }catch(e){}
+            currentReader = null;
+            stopStreaming(data === 'done' ? 'Completed' : 'Failed');
+          } else { startStreaming(); }
+        }
+        else if(evType === 'pr_url'){ showPR(data); }
+        evType = 'message';
+      };
+
+      while(true){
+        const {value, done} = await reader.read();
+        if(done) break;
+        buf += dec.decode(value, {stream:true});
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for(const line of lines){
+          if(line === ''){ dispatch(); }
+          else if(line.startsWith('event:')) evType = line.slice(6).trim();
+          else if(line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /,''));
+        }
+      }
+      // stream closed by server — refresh final status
+      if(activeExecId === execID){
+        try{
+          const r2 = await fetch('/api/v1/executions/'+execID, {headers:authHeaders()});
+          if(r2.ok){
+            const e = await r2.json();
+            setStatus(e.status);
+            if(e.prUrl) showPR(e.prUrl);
+            stopStreaming(e.status==='done'?'Completed':e.status==='failed'?'Failed':'Ended');
+          } else { stopStreaming('Ended'); }
+        }catch(e){ stopStreaming('Stream ended.'); }
+      }
+    }catch(e){ stopStreaming('Stream ended.'); }
+  }
+
+  async function cancelRun(){
+    if(!activeExecId) return;
+    try{ await fetch('/api/v1/executions/'+activeExecId+'/cancel', {method:'POST', headers:authHeaders()}); }catch(e){}
+    el('cancel-btn').classList.add('hidden');
+  }
+
+  // ── init ────────────────────────────────────────────────────────────────────
+  async function init(){
+    if(isTicket){
+      // list every execution for the ticket, populate the selector, open newest
+      let list = [];
+      try{
+        const r = await fetch('/api/v1/executions?ticketId='+encodeURIComponent(routeKey), {headers:authHeaders()});
+        if(r.ok) list = await r.json();
+      }catch(e){}
+      if(!Array.isArray(list) || !list.length){
+        el('no-executions').classList.remove('hidden');
+        el('status-badge').classList.add('hidden');
+        return;
+      }
+      list.sort((a,b)=> new Date(b.createdAt) - new Date(a.createdAt));
+      allExecutions = list;
+
+      const sel = el('exec-select');
+      sel.innerHTML = list.map(e =>
+        '<option value="'+e.id+'">'+ new Date(e.createdAt).toLocaleString() + ' · ' + e.status + '</option>'
+      ).join('');
+      if(list.length > 1) sel.classList.remove('hidden');
+
+      el('exec-content').classList.remove('hidden');
+      loadExecution(list[0].id);
+    } else {
+      // single execution by id
+      if(!routeId){
+        el('no-executions').classList.remove('hidden');
+        el('status-badge').classList.add('hidden');
+        return;
+      }
+      el('exec-content').classList.remove('hidden');
+      loadExecution(routeId);
+    }
+  }
+
+  init();
+  </script>
+</body>
+</html>

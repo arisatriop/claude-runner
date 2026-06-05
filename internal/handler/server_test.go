@@ -32,7 +32,7 @@ func newService(t *testing.T) *core.Service {
 func newServer(t *testing.T) *Server {
 	t.Helper()
 	svc := newService(t)
-	return NewServer(context.Background(), svc, executor.New(&config.Config{}, svc), nil, 1)
+	return NewServer(context.Background(), svc, executor.New(&config.Config{}, svc), nil, nil, nil, nil, nil, "", 1)
 }
 
 // TestServer_BailsWhenShuttingDown verifies C2: if shutdown has fired (runCtx
@@ -42,7 +42,7 @@ func newServer(t *testing.T) *Server {
 func TestServer_BailsWhenShuttingDown(t *testing.T) {
 	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, nil, nil, nil, nil, "", 1)
 
 	s.sem <- struct{}{} // occupy the only slot so the run can't acquire one
 	cancel()            // simulate shutdown
@@ -116,7 +116,7 @@ func TestServer_AcceptsInstructionWithoutTicket(t *testing.T) {
 	// bails instead of shelling out to a real git clone.
 	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, nil, nil, nil, nil, "", 1)
 	s.sem <- struct{}{}
 	cancel()
 
@@ -170,7 +170,7 @@ func (f fakeTickets) Instruction(_ context.Context, ticketID string) (string, er
 func TestServer_PopulatesInstructionFromTicket(t *testing.T) {
 	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), fakeTickets{instr: "PROJ-1: do the thing"}, 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), fakeTickets{instr: "PROJ-1: do the thing"}, nil, nil, nil, nil, "", 1)
 	s.sem <- struct{}{} // occupy the slot
 	cancel()            // so the dispatched run bails instead of cloning
 
@@ -195,7 +195,7 @@ func TestServer_PopulatesInstructionFromTicket(t *testing.T) {
 func TestServer_TicketResolutionFailureIs502(t *testing.T) {
 	svc := newService(t)
 	s := NewServer(context.Background(), svc, executor.New(&config.Config{}, svc),
-		fakeTickets{err: errTicket}, 1)
+		fakeTickets{err: errTicket}, nil, nil, nil, nil, "", 1)
 
 	body := `{"ticketId":"PROJ-9","repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
@@ -214,7 +214,7 @@ var errTicket = fmt.Errorf("jira unreachable")
 func TestServer_Cancel(t *testing.T) {
 	ctx := context.Background()
 	svc := newService(t)
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, nil, nil, nil, nil, "", 1)
 
 	// Unknown id → 404.
 	rec := httptest.NewRecorder()

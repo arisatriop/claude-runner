@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,10 +19,15 @@ import (
 // the run-dispatch state (concurrency semaphore + in-flight wait group), exposes
 // the routes via Routes(), and the run methods as handlers.
 type Server struct {
-	svc      Service
-	executor *executor.Executor
-	tickets  TicketProvider // optional; nil when no ticket source is configured
-	sem      chan struct{}
+	svc         Service
+	executor    *executor.Executor
+	tickets     TicketProvider  // optional; nil when no ticket source is configured
+	lister      TicketLister    // optional; nil when no ticket source is configured
+	searcher    TicketSearcher  // optional; nil when no ticket source is configured
+	detailer    TicketDetailer  // optional; nil when no ticket source is configured
+	meta        JiraMetadata    // optional; nil when no ticket source is configured
+	readyStatus string          // Jira status label for ready tickets (case-insensitive)
+	sem         chan struct{}
 
 	runCtx context.Context // cancelled on shutdown to stop in-flight runs
 	wg     sync.WaitGroup  // tracks in-flight run goroutines for graceful drain
@@ -30,14 +36,19 @@ type Server struct {
 	cancels map[string]context.CancelFunc // per-in-flight-run cancel, for the cancel endpoint
 }
 
-func NewServer(runCtx context.Context, s Service, ex *executor.Executor, tickets TicketProvider, maxConcurrent int) *Server {
+func NewServer(runCtx context.Context, s Service, ex *executor.Executor, tickets TicketProvider, lister TicketLister, searcher TicketSearcher, detailer TicketDetailer, meta JiraMetadata, readyStatus string, maxConcurrent int) *Server {
 	return &Server{
-		svc:      s,
-		executor: ex,
-		tickets:  tickets,
-		sem:      make(chan struct{}, maxConcurrent),
-		runCtx:   runCtx,
-		cancels:  make(map[string]context.CancelFunc),
+		svc:         s,
+		executor:    ex,
+		tickets:     tickets,
+		lister:      lister,
+		searcher:    searcher,
+		detailer:    detailer,
+		meta:        meta,
+		readyStatus: readyStatus,
+		sem:         make(chan struct{}, maxConcurrent),
+		runCtx:      runCtx,
+		cancels:     make(map[string]context.CancelFunc),
 	}
 }
 
@@ -51,6 +62,13 @@ func (s *Server) Routes(apiToken string) http.Handler {
 	mux.HandleFunc("GET /api/v1/executions/{id}", s.handleGet)
 	mux.HandleFunc("GET /api/v1/executions/{id}/logs", s.handleStream)
 	mux.HandleFunc("POST /api/v1/executions/{id}/cancel", s.handleCancel)
+	mux.HandleFunc("GET /api/v1/tickets/ready", s.handleReadyTickets)
+	mux.HandleFunc("GET /api/v1/tickets", s.handleSearchTickets)
+	mux.HandleFunc("GET /api/v1/tickets/{key}", s.handleGetTicket)
+	mux.HandleFunc("GET /api/v1/jira/projects", s.handleJiraProjects)
+	mux.HandleFunc("GET /api/v1/jira/boards", s.handleJiraBoards)
+	mux.HandleFunc("GET /api/v1/jira/statuses", s.handleJiraStatuses)
+	mux.HandleFunc("GET /api/v1/jira/assignees", s.handleJiraAssignees)
 
 	var h http.Handler = mux
 	h = RequireBearerToken(apiToken, h)
@@ -214,19 +232,186 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(exec)
 }
 
+func (s *Server) handleReadyTickets(w http.ResponseWriter, r *http.Request) {
+	type response struct {
+		Label string              `json:"label"`
+		Items []*model.ReadyTicket `json:"items"`
+	}
+	label := s.readyStatus
+	if label == "" {
+		label = "Awaiting for AI Agent"
+	}
+	resp := response{Label: label, Items: []*model.ReadyTicket{}}
+	if s.lister != nil {
+		tickets, err := s.lister.SearchReady(r.Context(), s.readyStatus)
+		if err != nil {
+			slog.Error("ready tickets fetch failed", "status", s.readyStatus, "err", err)
+			http.Error(w, "failed to fetch ready tickets", http.StatusBadGateway)
+			return
+		}
+		if tickets != nil {
+			resp.Items = tickets
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	ticketID := r.URL.Query().Get("ticketId")
+	var (
+		executions []*model.Execution
+		err        error
+	)
 	if ticketID == "" {
-		http.Error(w, "ticketId query param required", http.StatusBadRequest)
-		return
+		executions, err = s.svc.GetAll(r.Context(), 200)
+	} else {
+		executions, err = s.svc.GetByTicketID(r.Context(), ticketID)
 	}
-	executions, err := s.svc.GetByTicketID(r.Context(), ticketID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	if executions == nil {
+		executions = []*model.Execution{}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(executions)
+}
+
+func (s *Server) handleSearchTickets(w http.ResponseWriter, r *http.Request) {
+	if s.searcher == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]*model.Ticket{})
+		return
+	}
+	filters := map[string]string{
+		"project":  r.URL.Query().Get("project"),
+		"board":    r.URL.Query().Get("board"),
+		"status":   r.URL.Query().Get("status"),
+		"assignee": r.URL.Query().Get("assignee"),
+		"text":     r.URL.Query().Get("text"),
+		"sp_min":   r.URL.Query().Get("sp_min"),
+	}
+	tickets, err := s.searcher.SearchTickets(r.Context(), filters)
+	if err != nil {
+		slog.Error("search tickets failed", "err", err)
+		http.Error(w, "failed to search tickets", http.StatusBadGateway)
+		return
+	}
+	if tickets == nil {
+		tickets = []*model.Ticket{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(tickets)
+}
+
+func (s *Server) handleJiraProjects(w http.ResponseWriter, r *http.Request) {
+	if s.meta == nil {
+		writeJSON(w, []*model.Project{})
+		return
+	}
+	projects, err := s.meta.ListProjects(r.Context())
+	if err != nil {
+		slog.Error("list projects failed", "err", err)
+		http.Error(w, "failed to list projects", http.StatusBadGateway)
+		return
+	}
+	if projects == nil {
+		projects = []*model.Project{}
+	}
+	writeJSON(w, projects)
+}
+
+func (s *Server) handleJiraBoards(w http.ResponseWriter, r *http.Request) {
+	project := r.URL.Query().Get("project")
+	if project == "" {
+		http.Error(w, "project query param is required", http.StatusBadRequest)
+		return
+	}
+	if s.meta == nil {
+		writeJSON(w, []*model.Board{})
+		return
+	}
+	boards, err := s.meta.ListBoards(r.Context(), project)
+	if err != nil {
+		slog.Error("list boards failed", "project", project, "err", err)
+		http.Error(w, "failed to list boards", http.StatusBadGateway)
+		return
+	}
+	if boards == nil {
+		boards = []*model.Board{}
+	}
+	writeJSON(w, boards)
+}
+
+func (s *Server) handleJiraStatuses(w http.ResponseWriter, r *http.Request) {
+	project := r.URL.Query().Get("project")
+	if project == "" {
+		http.Error(w, "project query param is required", http.StatusBadRequest)
+		return
+	}
+	if s.meta == nil {
+		writeJSON(w, []string{})
+		return
+	}
+	statuses, err := s.meta.ListStatuses(r.Context(), project)
+	if err != nil {
+		slog.Error("list statuses failed", "project", project, "err", err)
+		http.Error(w, "failed to list statuses", http.StatusBadGateway)
+		return
+	}
+	if statuses == nil {
+		statuses = []string{}
+	}
+	writeJSON(w, statuses)
+}
+
+func (s *Server) handleJiraAssignees(w http.ResponseWriter, r *http.Request) {
+	project := r.URL.Query().Get("project")
+	if project == "" {
+		http.Error(w, "project query param is required", http.StatusBadRequest)
+		return
+	}
+	if s.meta == nil {
+		writeJSON(w, []*model.Assignee{})
+		return
+	}
+	users, err := s.meta.ListAssignees(r.Context(), project)
+	if err != nil {
+		slog.Error("list assignees failed", "project", project, "err", err)
+		http.Error(w, "failed to list assignees", http.StatusBadGateway)
+		return
+	}
+	if users == nil {
+		users = []*model.Assignee{}
+	}
+	writeJSON(w, users)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	if key == "" {
+		http.Error(w, "missing ticket key", http.StatusBadRequest)
+		return
+	}
+	if s.detailer == nil {
+		http.Error(w, "Jira not configured", http.StatusServiceUnavailable)
+		return
+	}
+	detail, err := s.detailer.GetIssueDetail(r.Context(), key)
+	if err != nil {
+		slog.Error("get ticket detail failed", "key", key, "err", err)
+		http.Error(w, "failed to fetch ticket detail", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(detail)
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {

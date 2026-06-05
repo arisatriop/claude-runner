@@ -23,7 +23,8 @@ const (
 	defaultWorkspacesDir    = "~/workspaces"
 	defaultMaxConcurrent    = 3
 	defaultClaudeTimeout    = 30 * time.Minute
-	defaultJiraRepoURLField = "customfield_10100"
+	defaultJiraRepoURLField  = "customfield_10100"
+	defaultJiraReadyStatus   = "Awaiting for AI Agent"
 )
 
 // Config holds all runtime configuration, loaded once at startup.
@@ -52,6 +53,9 @@ type Config struct {
 	// JiraRepoURLField is the Jira custom field id that holds a ticket's repo URL.
 	// Defaults to customfield_10100; override per-instance with JIRA_REPO_URL_FIELD.
 	JiraRepoURLField string
+	// JiraReadyStatus is the Jira status label that marks a ticket as ready for AI
+	// execution. Matching is case-insensitive. Defaults to "Awaiting for AI Agent".
+	JiraReadyStatus string
 }
 
 // Load reads optional .env files (without overriding already-set process env),
@@ -76,6 +80,7 @@ func Load(envFiles ...string) *Config {
 		JiraEmail:        os.Getenv("JIRA_EMAIL"),
 		JiraAPIToken:     os.Getenv("JIRA_API_TOKEN"),
 		JiraRepoURLField: getenv("JIRA_REPO_URL_FIELD", defaultJiraRepoURLField),
+		JiraReadyStatus:  getenv("JIRA_READY_STATUS", defaultJiraReadyStatus),
 	}
 	return cfg
 }

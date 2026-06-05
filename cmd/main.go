@@ -17,6 +17,7 @@ import (
 	"github.com/arisatriop/claude-runner/internal/handler"
 	"github.com/arisatriop/claude-runner/internal/jira"
 	"github.com/arisatriop/claude-runner/internal/store"
+	"github.com/arisatriop/claude-runner/internal/ui"
 )
 
 func main() {
@@ -44,18 +45,26 @@ func main() {
 
 	ex := executor.New(cfg, svc)
 
-	// Optional ticket input provider: only wired when Jira is configured, so a
-	// request carrying just a ticketId can have its instruction populated.
+	// Optional Jira integration: wired when credentials are configured.
 	var tickets handler.TicketProvider
+	var lister handler.TicketLister
+	var searcher handler.TicketSearcher
+	var detailer handler.TicketDetailer
+	var meta handler.JiraMetadata
 	if cfg.JiraBaseURL != "" && cfg.JiraAPIToken != "" {
-		tickets = jira.New(cfg)
+		jiraClient := jira.New(cfg)
+		tickets = jiraClient
+		lister = jiraClient
+		searcher = jiraClient
+		detailer = jiraClient
+		meta = jiraClient
 	}
 
 	// runCtx is cancelled on shutdown to stop in-flight runs (kills claude/git).
 	runCtx, cancelRuns := context.WithCancel(context.Background())
 	defer cancelRuns()
 
-	api := handler.NewServer(runCtx, svc, ex, tickets, cfg.MaxConcurrent)
+	api := handler.NewServer(runCtx, svc, ex, tickets, lister, searcher, detailer, meta, cfg.JiraReadyStatus, cfg.MaxConcurrent)
 
 	if !cfg.AuthEnabled() {
 		slog.Warn("API_TOKEN is not set — the API is UNAUTHENTICATED. " +
@@ -63,7 +72,12 @@ func main() {
 			"Do not expose it to an untrusted network. See the README security model.")
 	}
 
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: api.Routes(cfg.APIToken)}
+	// Root mux: /api/ is the authenticated API; / serves the board UI (no auth).
+	rootMux := http.NewServeMux()
+	rootMux.Handle("/api/", api.Routes(cfg.APIToken))
+	rootMux.Handle("/", ui.Handler())
+
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: rootMux}
 
 	// Run the server until a shutdown signal arrives.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

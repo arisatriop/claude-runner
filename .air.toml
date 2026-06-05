@@ -6,7 +6,7 @@ tmp_dir = "tmp"
 [build]
   cmd = "go build -o ./tmp/claude-runner ./cmd"
   bin = "./tmp/claude-runner"
-  include_ext = ["go"]
+  include_ext = ["go", "html"]
   exclude_dir = ["tmp", "workspaces"]
   # Forward SIGINT so the server's graceful-shutdown path runs on each reload.
   send_interrupt = true
