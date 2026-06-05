@@ -229,10 +229,13 @@ Ordering rule: **build the safety net before refactoring; fix RCE before public.
   unbounded in-memory cache (C5, reads go straight to SQLite) ✅.
   **Vision-specific:**
   - Extract a **`Forge` interface** with a GitHub v1 implementation ✅
-    (`internal/forge`: Matches/CloneURL/CredentialHelper/DetectPRURL, host-based
-    selection). **Deferred:** moving PR *creation* into Go (Forge.OpenOrReusePR)
-    — the claude run still opens the PR via the template; that step changes the
-    runtime flow and needs verification against a live repo, so it was held back.
+    (`internal/forge`: Matches/CloneURL/CredentialHelper/DetectPRURL/**PRWorkflow**,
+    host-based selection). The provider-specific PR/MR-opening **workflow** is now
+    behind the seam: `PRWorkflow()` supplies the Markdown injected at
+    `{{FORGE_PR_WORKFLOW}}` in the prompt, so the template is provider-neutral and
+    GitLab slots in with no template fork. The claude run still *opens* the PR
+    (Go-driven `OpenOrReusePR` was tried and **rejected** — it conflicts with the
+    in-run Jira "done" comment that needs the PR URL).
   - **Decouple Jira** ✅ — requests accept free-form `instruction` and/or
     structured `prompt`; `ticketId` is optional and the runner-ship template
     skips the Jira phases when absent. `internal/jira` is now **wired** as the
