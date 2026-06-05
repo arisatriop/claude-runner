@@ -129,7 +129,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Location", "/api/v1/executions/"+exec.ID)
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(exec)
+	_ = json.NewEncoder(w).Encode(exec)
 }
 
 // register records the cancel function for an in-flight run so the cancel
@@ -198,7 +198,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(exec)
+	_ = json.NewEncoder(w).Encode(exec)
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +213,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(executions)
+	_ = json.NewEncoder(w).Encode(executions)
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +258,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, event.Payload)
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, event.Payload)
 			flusher.Flush()
 
 			if event.Type == "status" && (event.Payload == model.StatusDone || event.Payload == model.StatusFailed) {

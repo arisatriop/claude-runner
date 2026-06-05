@@ -139,7 +139,7 @@ deployment as the recommended default.
 |---|---------|---------------|
 | O1 | **LICENSE** | Without it, the repo is legally *all rights reserved* — nobody may use or contribute. Pick MIT or Apache-2.0. |
 | O2 | **README.md** | No front door: what it is, quickstart, API examples, architecture, **security model**. |
-| O3 | **CI** (`.github/workflows`) | `gofmt -l`, `go vet`, `go build ./...`, `go test ./...`, ideally `golangci-lint`, on every PR. This is what lets you accept strangers' PRs with confidence. |
+| O3 | **CI** (`.github/workflows`) | `gofmt -l`, `go vet`, `go build ./...`, `go test -race ./...`, and `golangci-lint` (v2, separate job) — all on every PR ✅. |
 | O4 | **Tests** (currently 0) | Start with pure functions: `buildPrompt`, `withGitHubAuth`, `repoName`, `extractID`, plus a `Repository` round-trip. |
 | O5 | **CONTRIBUTING.md + issue/PR templates** | Sets expectations; lowers the bar for first contributions. |
 | O6 | Dockerfile + (compose) | Reproducible run + the recommended sandboxed deployment from §3.1. |

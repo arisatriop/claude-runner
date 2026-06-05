@@ -38,6 +38,10 @@ This must pass:
 - `make build` — the project compiles.
 - `make test` — all tests pass.
 
+CI also runs `make lint` (golangci-lint). It is not part of `make check` so you
+don't need the tool installed to contribute, but it's worth running locally if
+you have it ([install guide](https://golangci-lint.run/welcome/install/)).
+
 Please **add or update tests** for behavior you change. The pure functions
 (prompt rendering, URL rewriting, store round-trips) are easy to test and a great
 place to start — see the existing `*_test.go` files for the style.

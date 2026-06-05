@@ -57,7 +57,7 @@ func (c *Client) GetIssue(ticketID string) (*Issue, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("jira: GET issue %s returned %d", ticketID, resp.StatusCode)
