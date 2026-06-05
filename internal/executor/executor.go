@@ -15,21 +15,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arisatriop/claude-runner/internal/config"
 	"github.com/arisatriop/claude-runner/internal/model"
 	"github.com/arisatriop/claude-runner/internal/store"
 )
-
-// claudeTimeout bounds a single claude run so a hung child (e.g. an interactive
-// command) can never block an execution forever. Override with CLAUDE_TIMEOUT
-// (a Go duration like "45m"); defaults to 30m.
-func claudeTimeout() time.Duration {
-	if v := os.Getenv("CLAUDE_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return 30 * time.Minute
-}
 
 var prURLRe = regexp.MustCompile(`https://github\.com/[^\s]+/pull/\d+`)
 
@@ -37,8 +26,8 @@ var prURLRe = regexp.MustCompile(`https://github\.com/[^\s]+/pull/\d+`)
 var runnerShipTemplate string
 
 type Executor struct {
-	workspacesDir string
-	store         *store.Store
+	cfg   *config.Config
+	store *store.Store
 
 	mu        sync.Mutex
 	repoLocks map[string]*repoLock
@@ -51,16 +40,8 @@ type repoLock struct {
 	refs int
 }
 
-func New(s *store.Store) *Executor {
-	dir := os.Getenv("WORKSPACES_DIR")
-	if dir == "" {
-		dir = "~/workspaces"
-	}
-	if strings.HasPrefix(dir, "~/") {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, dir[2:])
-	}
-	return &Executor{workspacesDir: dir, store: s, repoLocks: make(map[string]*repoLock)}
+func New(cfg *config.Config, s *store.Store) *Executor {
+	return &Executor{cfg: cfg, store: s, repoLocks: make(map[string]*repoLock)}
 }
 
 // lockRepo blocks until this execution holds the exclusive lock for repoPath,
@@ -92,7 +73,7 @@ func (e *Executor) lockRepo(repoPath string) func() {
 
 func (e *Executor) Run(ctx context.Context, exec *model.Execution) {
 	repoName := repoName(exec.RepoURL)
-	repoPath := filepath.Join(e.workspacesDir, repoName)
+	repoPath := filepath.Join(e.cfg.WorkspacesDir, repoName)
 
 	// Serialize executions that share this repo's working directory. A run for
 	// another repo proceeds in parallel; a second run for the same repo waits
@@ -181,7 +162,7 @@ func (e *Executor) cloneOrPull(ctx context.Context, repoURL, repoPath, baseBranc
 
 	var cmd *exec.Cmd
 	if _, err := os.Stat(filepath.Join(repoPath, ".git")); os.IsNotExist(err) {
-		if err := os.MkdirAll(e.workspacesDir, 0o755); err != nil {
+		if err := os.MkdirAll(e.cfg.WorkspacesDir, 0o755); err != nil {
 			return err
 		}
 		args := []string{"clone", "--branch", baseBranch}
@@ -261,19 +242,16 @@ func (e *Executor) checkoutOriginBranch(ctx context.Context, repoPath, originBra
 func (e *Executor) runClaude(ctx context.Context, repoPath, execID, prompt string) error {
 	args := []string{"--print", "--dangerously-skip-permissions", "--verbose", "--output-format", "stream-json"}
 	// Pin the model when configured (CLAUDE_MODEL takes precedence over
-	// ANTHROPIC_MODEL); otherwise fall back to the claude CLI's default.
-	model := os.Getenv("CLAUDE_MODEL")
-	if model == "" {
-		model = os.Getenv("ANTHROPIC_MODEL")
-	}
-	if model != "" {
-		args = append(args, "--model", model)
+	// ANTHROPIC_MODEL, resolved in config); otherwise fall back to the claude
+	// CLI's default.
+	if e.cfg.ClaudeModel != "" {
+		args = append(args, "--model", e.cfg.ClaudeModel)
 	}
 	args = append(args, prompt)
 
 	cmd := exec.Command("claude", args...)
 	cmd.Dir = repoPath
-	cmd.Env = append(os.Environ(), "GH_TOKEN="+os.Getenv("GITHUB_TOKEN"))
+	cmd.Env = append(os.Environ(), "GH_TOKEN="+e.cfg.GitHubToken)
 	// Put claude and every process it spawns in a dedicated process group so we
 	// can kill the whole tree at the end — orphaned children must never linger
 	// or keep claude's stdout/stderr pipes open.
@@ -383,8 +361,8 @@ func (e *Executor) streamClaude(ctx context.Context, cmd *exec.Cmd, execID strin
 	var waitErr error
 	select {
 	case waitErr = <-waitCh:
-	case <-time.After(claudeTimeout()):
-		waitErr = fmt.Errorf("claude exceeded timeout of %s", claudeTimeout())
+	case <-time.After(e.cfg.ClaudeTimeout):
+		waitErr = fmt.Errorf("claude exceeded timeout of %s", e.cfg.ClaudeTimeout)
 	case <-ctx.Done():
 		// Server is shutting down (or the run was cancelled). Fall through to the
 		// process-group kill below so claude and its children die promptly.
@@ -450,11 +428,11 @@ func (e *Executor) writeRepoEnv(repoPath string) error {
 	}
 	content := fmt.Sprintf(
 		"JIRA_URL=%s\nJIRA_EMAIL=%s\nJIRA_API_TOKEN=%s\nGITHUB_TOKEN=%s\nDATABASE_URL_RO=%s\n",
-		os.Getenv("JIRA_BASE_URL"),
-		os.Getenv("JIRA_EMAIL"),
-		os.Getenv("JIRA_API_TOKEN"),
-		os.Getenv("GITHUB_TOKEN"),
-		os.Getenv("DATABASE_URL_RO"),
+		e.cfg.JiraBaseURL,
+		e.cfg.JiraEmail,
+		e.cfg.JiraAPIToken,
+		e.cfg.GitHubToken,
+		e.cfg.DatabaseURLRO,
 	)
 	return os.WriteFile(filepath.Join(dir, ".env"), []byte(content), 0o600)
 }
