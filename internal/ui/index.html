@@ -271,7 +271,7 @@ header{
 .card::before{
   content:'';position:absolute;inset:0;
   background:linear-gradient(135deg,var(--card-grad),transparent);
-  opacity:0;transition:opacity .15s;
+  opacity:0;transition:opacity .15s;pointer-events:none;
 }
 .card:hover{border-color:rgba(139,92,246,.5);box-shadow:var(--shadow-card);transform:translateY(-1px)}
 .card:hover::before,.card.active::before{opacity:1}
@@ -302,7 +302,7 @@ header{
 .ready-card::before{
   content:'';position:absolute;inset:0;
   background:linear-gradient(135deg,rgba(139,92,246,.08),transparent);
-  opacity:0;transition:opacity .15s;
+  opacity:0;transition:opacity .15s;pointer-events:none;
 }
 .ready-card:hover{border-color:rgba(139,92,246,.6);box-shadow:0 0 14px rgba(139,92,246,.15);transform:translateY(-1px)}
 .ready-card:hover::before{opacity:1}
@@ -918,6 +918,44 @@ header,#layout{position:relative;z-index:1}
 
 </div>
 
+<!-- ── Confirm Run modal (shown when a ready card's Run is clicked) ── -->
+<div id="confirm-backdrop" class="modal-backdrop">
+  <div id="confirm-modal">
+    <div class="modal-head">
+      <h2>Are you ready to execute?</h2>
+      <button class="modal-head-close" id="confirm-x">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="confirm-ticket-info" id="confirm-ticket-info" style="display:none">
+        <div class="confirm-ticket-key-badge" id="confirm-ticket-key-badge"></div>
+        <div class="confirm-ticket-summary" id="confirm-ticket-summary"></div>
+      </div>
+      <div class="field">
+        <label class="field-required">Repo URL</label>
+        <input id="cf-repo" type="text" placeholder="https://github.com/org/repo.git">
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label class="field-required">Origin Branch</label>
+          <input id="cf-origin" type="text" placeholder="main" value="main">
+        </div>
+        <div class="field">
+          <label class="field-required">Feature Branch</label>
+          <input id="cf-feature" type="text" placeholder="feature/my-task">
+        </div>
+      </div>
+      <div class="modal-error" id="confirm-error"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-ghost" id="confirm-cancel">Cancel</button>
+      <button class="btn-primary" id="confirm-execute">
+        <svg width="11" height="11" viewBox="0 0 10 10" fill="none" style="margin-right:2px"><path d="M2 1.5l6 3.5-6 3.5V1.5z" fill="currentColor"/></svg>
+        Execute
+      </button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
 'use strict';
@@ -1067,12 +1105,11 @@ function renderReadyColumn(label, items, error){
       window.location.href = '/ticket/' + encodeURIComponent(card.dataset.key) + '?from=board';
     });
   });
-  // run → tickets page with the ticket pre-selected for confirm
+  // run → show the execution-confirmation modal right here (stops the card click)
   body.querySelectorAll('.ready-run-btn').forEach(btn=>{
     btn.addEventListener('click', e=>{
       e.stopPropagation();
-      const q = new URLSearchParams({run:btn.dataset.key, repo:btn.dataset.repo||'', summary:btn.dataset.summary||''});
-      window.location.href = '/tickets?' + q.toString();
+      openConfirmRun(btn.dataset.key, btn.dataset.summary, btn.dataset.repo, btn.dataset.instruction);
     });
   });
 }
@@ -1084,7 +1121,7 @@ function readyCardHTML(t){
     <div class="ready-key">${esc(t.key)}</div>
     <div class="ready-summary" title="${esc(t.summary||'')}">${esc(t.summary||'—')}</div>
     ${repoHtml}
-    <button class="ready-run-btn" data-key="${esc(t.key)}" data-summary="${esc(t.summary||'')}" data-repo="${esc(t.repoUrl||'')}">
+    <button class="ready-run-btn" data-key="${esc(t.key)}" data-summary="${esc(t.summary||'')}" data-repo="${esc(t.repoUrl||'')}" data-instruction="${esc(t.instruction||'')}">
       <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 1.5l6 3.5-6 3.5V1.5z" fill="currentColor"/></svg>
       Run
     </button>
@@ -1108,6 +1145,59 @@ refreshBtn.addEventListener('click', ()=>{
   refreshBtn.classList.remove('spinning'); void refreshBtn.offsetWidth; refreshBtn.classList.add('spinning');
   setTimeout(()=>refreshBtn.classList.remove('spinning'),520);
   refreshAll();
+});
+
+// ── confirm-run modal (ready cards) ─────────────────────────────────────────
+let confirmTicketKey = '';
+const confirmBackdrop = document.getElementById('confirm-backdrop');
+
+function openConfirmRun(ticketKey, ticketSummary, repoUrl, instruction){
+  confirmTicketKey = ticketKey || '';
+  const info = document.getElementById('confirm-ticket-info');
+  if(ticketKey){
+    document.getElementById('confirm-ticket-key-badge').textContent = ticketKey;
+    document.getElementById('confirm-ticket-summary').textContent  = ticketSummary || '';
+    info.style.display = 'block';
+  } else {
+    info.style.display = 'none';
+  }
+  document.getElementById('cf-repo').value    = repoUrl || '';
+  document.getElementById('cf-origin').value  = 'main';
+  document.getElementById('cf-feature').value = ticketKey ? 'feature/'+ticketKey.toLowerCase() : '';
+  document.getElementById('confirm-error').style.display = 'none';
+  confirmBackdrop.classList.add('open');
+}
+function closeConfirm(){ confirmBackdrop.classList.remove('open'); }
+
+document.getElementById('confirm-x').addEventListener('click', closeConfirm);
+document.getElementById('confirm-cancel').addEventListener('click', closeConfirm);
+confirmBackdrop.addEventListener('click', e=>{ if(e.target===confirmBackdrop) closeConfirm(); });
+
+document.getElementById('confirm-execute').addEventListener('click', async()=>{
+  const repo    = document.getElementById('cf-repo').value.trim();
+  const origin  = document.getElementById('cf-origin').value.trim();
+  const feature = document.getElementById('cf-feature').value.trim();
+  const errEl   = document.getElementById('confirm-error');
+  if(!repo||!origin||!feature){
+    errEl.textContent = 'repoUrl, originBranch, and featureBranch are required.';
+    errEl.style.display = 'block';
+    return;
+  }
+  errEl.style.display = 'none';
+  const body = {repoUrl:repo, originBranch:origin, featureBranch:feature};
+  if(confirmTicketKey) body.ticketId = confirmTicketKey;
+  try{
+    const r = await fetch('/api/v1/executions', {
+      method:'POST',
+      headers:{...authHeaders(),'Content-Type':'application/json'},
+      body:JSON.stringify(body),
+    });
+    if(!r.ok){ errEl.textContent = (await r.text())||('HTTP '+r.status); errEl.style.display='block'; return; }
+    const e = await r.json();
+    closeConfirm();
+    // jump to the live log-history page (back → board)
+    window.location.href = '/executions/' + e.id + '?from=board';
+  }catch(ex){ errEl.textContent = 'Network error: '+ex.message; errEl.style.display='block'; }
 });
 
 // ── New Execution → separate ticket-list page ───────────────────────────────
