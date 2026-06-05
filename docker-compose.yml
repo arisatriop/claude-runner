@@ -1,0 +1,36 @@
+# Runs claude-runner in an isolated container — the recommended deployment, since
+# the agent runs with broad access (RCE-as-a-feature). Keep it off your
+# daily-driver host and bind the port to a trusted network. See the README
+# "Running in a container".
+#
+#   docker compose up --build        # start (reads .env)
+#   docker compose down              # stop
+#
+# State (SQLite DB + cloned repos) lives on named volumes so it survives a
+# container recreate.
+services:
+  runner:
+    build: .
+    image: claude-runner
+    env_file: .env
+    environment:
+      # Pin the in-container port and point state at the mounted volumes,
+      # overriding whatever .env has (which targets local, non-container paths).
+      PORT: "8081"
+      DB_PATH: /data/claude-runner.db
+      WORKSPACES_DIR: /workspaces
+    ports:
+      # host:container — change the left side to remap the published host port.
+      - "8081:8081"
+    volumes:
+      - runner-db:/data
+      - runner-workspaces:/workspaces
+      # The image does NOT ship the `claude` CLI (it carries your Anthropic
+      # credentials). Provide it yourself — e.g. mount an authenticated config:
+      #   - ${HOME}/.claude:/root/.claude:ro
+      # and extend the image to install `claude` on PATH. See the README.
+    restart: unless-stopped
+
+volumes:
+  runner-db:
+  runner-workspaces:

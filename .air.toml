@@ -1,0 +1,17 @@
+# Live-reload config for `air` (https://github.com/air-verse/air).
+# Used by `make dev` / .scripts/run.sh to rebuild and restart on .go changes.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/claude-runner ./cmd"
+  bin = "./tmp/claude-runner"
+  include_ext = ["go"]
+  exclude_dir = ["tmp", "workspaces"]
+  # Forward SIGINT so the server's graceful-shutdown path runs on each reload.
+  send_interrupt = true
+  kill_delay = "2s"
+  delay = 1000
+
+[misc]
+  clean_on_exit = true

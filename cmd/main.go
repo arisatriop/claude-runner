@@ -1,64 +1,98 @@
 package main
 
 import (
-	"bufio"
-	"log"
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"os"
-	"strings"
+	"os/signal"
+	"syscall"
+	"time"
 
+	"github.com/arisatriop/claude-runner/internal/broker"
+	"github.com/arisatriop/claude-runner/internal/config"
+	"github.com/arisatriop/claude-runner/internal/core"
 	"github.com/arisatriop/claude-runner/internal/executor"
 	"github.com/arisatriop/claude-runner/internal/handler"
+	"github.com/arisatriop/claude-runner/internal/jira"
 	"github.com/arisatriop/claude-runner/internal/store"
 )
 
 func main() {
-	loadEnv(".env")
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
 
-	dbPath := os.Getenv("DB_PATH")
-	if dbPath == "" {
-		dbPath = "claude-runner.db"
+	cfg := config.Load(".env")
+	if err := cfg.Validate(); err != nil {
+		slog.Error("invalid configuration", "err", err)
+		os.Exit(1)
 	}
 
-	s := store.New(dbPath)
-	ex := executor.New(s)
-
-	mux := http.NewServeMux()
-	mux.Handle("POST /api/executions", handler.NewExecuteHandler(s, ex, 3))
-	mux.Handle("GET /api/executions", handler.NewListHandler(s))
-	mux.Handle("GET /api/executions/{id}", handler.NewGetHandler(s))
-	mux.Handle("GET /api/executions/{id}/logs", handler.NewStreamHandler(s))
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8081"
-	}
-
-	log.Printf("claude-runner listening on :%s", port)
-	if err := http.ListenAndServe(":"+port, mux); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func loadEnv(path string) {
-	f, err := os.Open(path)
+	repo, err := store.Open(cfg.DBPath)
 	if err != nil {
-		return
+		slog.Error("open store", "err", err)
+		os.Exit(1)
 	}
-	defer f.Close()
+	defer func() { _ = repo.Close() }()
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	svc := core.New(repo, broker.New())
+	if err := svc.ReconcileInterrupted(context.Background()); err != nil {
+		slog.Error("reconcile interrupted executions", "err", err)
+		os.Exit(1)
+	}
+
+	ex := executor.New(cfg, svc)
+
+	// Optional ticket input provider: only wired when Jira is configured, so a
+	// request carrying just a ticketId can have its instruction populated.
+	var tickets handler.TicketProvider
+	if cfg.JiraBaseURL != "" && cfg.JiraAPIToken != "" {
+		tickets = jira.New(cfg)
+	}
+
+	// runCtx is cancelled on shutdown to stop in-flight runs (kills claude/git).
+	runCtx, cancelRuns := context.WithCancel(context.Background())
+	defer cancelRuns()
+
+	api := handler.NewServer(runCtx, svc, ex, tickets, cfg.MaxConcurrent)
+
+	if !cfg.AuthEnabled() {
+		slog.Warn("API_TOKEN is not set — the API is UNAUTHENTICATED. " +
+			"Anyone who can reach this port can execute code on this host. " +
+			"Do not expose it to an untrusted network. See the README security model.")
+	}
+
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: api.Routes(cfg.APIToken)}
+
+	// Run the server until a shutdown signal arrives.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		slog.Info("claude-runner listening", "port", cfg.Port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("server error", "err", err)
+			os.Exit(1)
 		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		if os.Getenv(k) == "" {
-			os.Setenv(k, v)
-		}
+	}()
+
+	<-ctx.Done()
+	slog.Info("shutdown signal received; draining")
+
+	// 1) Stop accepting new connections.
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
+		slog.Error("http shutdown", "err", err)
+	}
+
+	// 2) Cancel in-flight runs (kills claude/git) and wait for them to unwind so
+	// their status is persisted as failed rather than left dangling.
+	cancelRuns()
+	if api.WaitForRuns(15 * time.Second) {
+		slog.Info("all runs drained; bye")
+	} else {
+		slog.Warn("timed out waiting for runs to drain; exiting anyway")
 	}
 }

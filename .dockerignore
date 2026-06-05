@@ -1,0 +1,9 @@
+.git
+.github
+*.db
+.env
+workspaces
+tmp
+docker-compose.yml
+*.md
+!README.md
