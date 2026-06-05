@@ -130,7 +130,7 @@ deployment as the recommended default.
 | A5 | **Scattered config.** `os.Getenv` is read ad hoc in executor, store, jira, main. | One `Config` struct, loaded + validated once at startup, passed via DI. Replace hand-rolled `loadEnv`. |
 | A6 | **4 handler structs + constructors** for what is one API surface. | A single `Server`/`API` type holding deps + a `Routes()` method; add middleware chain (recovery, request-id, logging, auth, CORS). |
 | A7 | **No structured logging.** stdlib `log`, no levels/fields. | Adopt `log/slog` (stdlib, Go 1.21+). |
-| A8 | **`jira` package is dead code** (not wired into `main`). | Remove now (re-add when actually used) or wire it and make `customfield_10100` configurable (`jira/client.go:12`). |
+| A8 | **`jira` package is dead code** (not wired into `main`). | Kept and repositioned as the optional ticket provider; `customfield_10100` is now configurable via `JIRA_REPO_URL_FIELD` (config-driven, no `os.Getenv` in the package) ✅. Wiring it into the input path is the remaining deferred increment. |
 | A9 | **`.scripts/run.sh` depends on `nodemon`** (a Node tool) for a Go project. | Use `air` (Go live-reload) or a `Makefile` target; drop the Node dependency. |
 
 ### 3.4 Open-source readiness 🔴 (blockers for "going public")
@@ -184,16 +184,18 @@ Cross-cutting:
   PR-opening logic in `templates/runner-ship.md` moves behind the `Forge` seam so
   GitLab MRs slot in without prompt forks.
 
-### API contract changes to consider (breaking)
-- `POST /api/executions` → return `201 Created` + `Location: /api/executions/{id}`
-  (currently `202`); document the async lifecycle (`pending→queued→cloning→running→done|failed`).
-- **Flexible input:** accept either a free-form `instruction` string *or* the
-  structured `prompt` (`whats`/`hows`/`acceptances`) — at least one required.
-  `ticketId` becomes optional metadata; when a ticket source is configured it can
-  *populate* the instruction, but it is no longer a hard requirement.
-- Add `POST /api/executions/{id}/cancel` (needs C2).
-- Reject `featureBranch ∈ {main,master}` and validate `repoUrl` at the edge (S4/C8).
-- Versioned prefix `/api/v1/...` to leave room to evolve.
+### API contract changes (breaking)
+- ✅ `POST /api/v1/executions` → returns `201 Created` + `Location:
+  /api/v1/executions/{id}`.
+- ✅ **Flexible input:** accepts a free-form `instruction` *or* the structured
+  `prompt` (`whats`/`hows`/`acceptances`) — at least one required. `ticketId` is
+  optional metadata; a configured ticket source can *populate* the instruction
+  later (the populate step is the deferred Jira-provider wiring).
+- ✅ `POST /api/v1/executions/{id}/cancel` — cancels an in-flight run (`202`;
+  `409` if not running, `404` if unknown).
+- ✅ Reject `featureBranch ∈ {main,master}` and validate `repoUrl` at the edge
+  (S4/C8).
+- ✅ Versioned prefix `/api/v1/...`.
 
 ---
 

@@ -23,6 +23,9 @@ type Server struct {
 
 	runCtx context.Context // cancelled on shutdown to stop in-flight runs
 	wg     sync.WaitGroup  // tracks in-flight run goroutines for graceful drain
+
+	mu      sync.Mutex                    // guards cancels
+	cancels map[string]context.CancelFunc // per-in-flight-run cancel, for the cancel endpoint
 }
 
 func NewServer(runCtx context.Context, s Service, ex *executor.Executor, maxConcurrent int) *Server {
@@ -31,6 +34,7 @@ func NewServer(runCtx context.Context, s Service, ex *executor.Executor, maxConc
 		executor: ex,
 		sem:      make(chan struct{}, maxConcurrent),
 		runCtx:   runCtx,
+		cancels:  make(map[string]context.CancelFunc),
 	}
 }
 
@@ -43,6 +47,7 @@ func (s *Server) Routes(apiToken string) http.Handler {
 	mux.HandleFunc("GET /api/v1/executions", s.handleList)
 	mux.HandleFunc("GET /api/v1/executions/{id}", s.handleGet)
 	mux.HandleFunc("GET /api/v1/executions/{id}/logs", s.handleStream)
+	mux.HandleFunc("POST /api/v1/executions/{id}/cancel", s.handleCancel)
 
 	var h http.Handler = mux
 	h = RequireBearerToken(apiToken, h)
@@ -99,25 +104,82 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Per-run context derived from the shutdown context, so a run can be stopped
+	// either by global shutdown or by the cancel endpoint.
+	runCtx, cancel := context.WithCancel(s.runCtx)
+	s.register(exec.ID, cancel)
+
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer s.unregister(exec.ID) // also cancels, releasing the context
 		s.svc.UpdateStatus(exec.ID, model.StatusQueued)
-		// Acquire a concurrency slot, but bail out if shutdown fires while we
-		// wait so a queued run doesn't block the drain forever.
+		// Acquire a concurrency slot, but bail out if shutdown/cancel fires while
+		// we wait so a queued run doesn't block the drain forever.
 		select {
 		case s.sem <- struct{}{}:
-		case <-s.runCtx.Done():
+		case <-runCtx.Done():
 			s.svc.UpdateStatus(exec.ID, model.StatusFailed)
 			return
 		}
 		defer func() { <-s.sem }()
-		s.executor.Run(s.runCtx, &exec)
+		s.executor.Run(runCtx, &exec)
 	}()
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
+	w.Header().Set("Location", "/api/v1/executions/"+exec.ID)
+	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(exec)
+}
+
+// register records the cancel function for an in-flight run so the cancel
+// endpoint can stop it.
+func (s *Server) register(id string, cancel context.CancelFunc) {
+	s.mu.Lock()
+	s.cancels[id] = cancel
+	s.mu.Unlock()
+}
+
+// unregister removes and invokes the run's cancel function (the latter releases
+// the derived context whether or not the run was cancelled).
+func (s *Server) unregister(id string) {
+	s.mu.Lock()
+	cancel := s.cancels[id]
+	delete(s.cancels, id)
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// handleCancel stops an in-flight run. The run's context is cancelled, which
+// kills the claude/git processes; the run then unwinds and is recorded as
+// failed. Cancelling a finished or unknown-but-not-running execution is a 409.
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing execution id", http.StatusBadRequest)
+		return
+	}
+	_, ok, err := s.svc.Get(r.Context(), id)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		http.Error(w, "execution not found", http.StatusNotFound)
+		return
+	}
+
+	s.mu.Lock()
+	cancel, running := s.cancels[id]
+	s.mu.Unlock()
+	if !running {
+		http.Error(w, "execution is not running", http.StatusConflict)
+		return
+	}
+	cancel()
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
