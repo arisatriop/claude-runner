@@ -6,21 +6,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/arisatriop/claude-runner/internal/forge"
 	"github.com/arisatriop/claude-runner/internal/model"
 )
-
-var prURLRe = regexp.MustCompile(`https://github\.com/[^\s]+/pull/\d+`)
 
 // streamClaude parses stream-json output from claude and emits human-readable
 // log events, then reaps the whole process group. The careful ordering here
 // (wait on the process concurrently with draining the pipes, kill the group,
 // then drain) is what prevents a hung/orphaned child from deadlocking the run.
-func (e *Executor) streamClaude(ctx context.Context, cmd *exec.Cmd, execID string) error {
+// f, when non-nil, detects the opened PR URL in the output.
+func (e *Executor) streamClaude(ctx context.Context, f forge.Forge, cmd *exec.Cmd, execID string) error {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -35,8 +34,10 @@ func (e *Executor) streamClaude(ctx context.Context, cmd *exec.Cmd, execID strin
 
 	emit := func(line string) {
 		e.store.Publish(execID, model.LogEvent{Type: "log", Payload: line})
-		if m := prURLRe.FindString(line); m != "" {
-			e.store.SetPRURL(execID, m)
+		if f != nil {
+			if m := f.DetectPRURL(line); m != "" {
+				e.store.SetPRURL(execID, m)
+			}
 		}
 	}
 
