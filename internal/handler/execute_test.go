@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arisatriop/claude-runner/internal/config"
 	"github.com/arisatriop/claude-runner/internal/executor"
 	"github.com/arisatriop/claude-runner/internal/model"
 	"github.com/arisatriop/claude-runner/internal/store"
@@ -18,7 +19,7 @@ import (
 func newExecuteHandler(t *testing.T) *ExecuteHandler {
 	t.Helper()
 	s := store.New(filepath.Join(t.TempDir(), "test.db"))
-	return NewExecuteHandler(context.Background(), s, executor.New(s), 1)
+	return NewExecuteHandler(context.Background(), s, executor.New(&config.Config{}, s), 1)
 }
 
 // TestExecuteHandler_BailsWhenShuttingDown verifies C2: if shutdown has fired
@@ -28,7 +29,7 @@ func newExecuteHandler(t *testing.T) *ExecuteHandler {
 func TestExecuteHandler_BailsWhenShuttingDown(t *testing.T) {
 	s := store.New(filepath.Join(t.TempDir(), "test.db"))
 	ctx, cancel := context.WithCancel(context.Background())
-	h := NewExecuteHandler(ctx, s, executor.New(s), 1)
+	h := NewExecuteHandler(ctx, s, executor.New(&config.Config{}, s), 1)
 
 	h.sem <- struct{}{} // occupy the only slot so the run can't acquire one
 	cancel()            // simulate shutdown

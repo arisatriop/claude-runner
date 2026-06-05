@@ -4,7 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -41,7 +42,8 @@ type Store struct {
 func New(dbPath string) *Store {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		log.Fatalf("store: open sqlite: %v", err)
+		slog.Error("store: open sqlite", "err", err)
+		os.Exit(1)
 	}
 	s := &Store{
 		executions:  make(map[string]*model.Execution),
@@ -95,14 +97,15 @@ func (s *Store) initDB() {
 		);
 	`)
 	if err != nil {
-		log.Fatalf("store: init db: %v", err)
+		slog.Error("store: init db", "err", err)
+		os.Exit(1)
 	}
 }
 
 func (s *Store) loadFromDB() {
 	rows, err := s.db.Query(`SELECT data FROM executions ORDER BY created_at`)
 	if err != nil {
-		log.Printf("store: load executions: %v", err)
+		slog.Error("store: load executions", "err", err)
 		return
 	}
 	defer rows.Close()
@@ -122,7 +125,7 @@ func (s *Store) loadFromDB() {
 
 	logRows, err := s.db.Query(`SELECT execution_id, type, payload FROM execution_logs ORDER BY id`)
 	if err != nil {
-		log.Printf("store: load logs: %v", err)
+		slog.Error("store: load logs", "err", err)
 		return
 	}
 	defer logRows.Close()
@@ -259,7 +262,7 @@ func (s *Store) Unsubscribe(id string, ch Subscriber) {
 func (s *Store) persistExecution(e *model.Execution) {
 	data, err := json.Marshal(e)
 	if err != nil {
-		log.Printf("store: marshal execution %s: %v", e.ID, err)
+		slog.Error("store: marshal execution", "id", e.ID, "err", err)
 		return
 	}
 	if _, err := s.db.Exec(
@@ -267,7 +270,7 @@ func (s *Store) persistExecution(e *model.Execution) {
 		 ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
 		e.ID, string(data), e.CreatedAt,
 	); err != nil {
-		log.Printf("store: persist execution %s: %v", e.ID, err)
+		slog.Error("store: persist execution", "id", e.ID, "err", err)
 	}
 }
 
@@ -276,6 +279,6 @@ func (s *Store) persistLog(id string, event LogEvent) {
 		`INSERT INTO execution_logs (execution_id, type, payload) VALUES (?, ?, ?)`,
 		id, event.Type, event.Payload,
 	); err != nil {
-		log.Printf("store: persist log for %s: %v", id, err)
+		slog.Error("store: persist log", "id", id, "err", err)
 	}
 }
