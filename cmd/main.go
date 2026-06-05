@@ -47,13 +47,7 @@ func main() {
 	runCtx, cancelRuns := context.WithCancel(context.Background())
 	defer cancelRuns()
 
-	execHandler := handler.NewExecuteHandler(runCtx, svc, ex, cfg.MaxConcurrent)
-
-	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/executions", execHandler)
-	mux.Handle("GET /api/v1/executions", handler.NewListHandler(svc))
-	mux.Handle("GET /api/v1/executions/{id}", handler.NewGetHandler(svc))
-	mux.Handle("GET /api/v1/executions/{id}/logs", handler.NewStreamHandler(svc))
+	api := handler.NewServer(runCtx, svc, ex, cfg.MaxConcurrent)
 
 	if !cfg.AuthEnabled() {
 		slog.Warn("API_TOKEN is not set — the API is UNAUTHENTICATED. " +
@@ -61,7 +55,7 @@ func main() {
 			"Do not expose it to an untrusted network. See the README security model.")
 	}
 
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: handler.RequireBearerToken(cfg.APIToken, mux)}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: api.Routes(cfg.APIToken)}
 
 	// Run the server until a shutdown signal arrives.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -88,7 +82,7 @@ func main() {
 	// 2) Cancel in-flight runs (kills claude/git) and wait for them to unwind so
 	// their status is persisted as failed rather than left dangling.
 	cancelRuns()
-	if execHandler.WaitForRuns(15 * time.Second) {
+	if api.WaitForRuns(15 * time.Second) {
 		slog.Info("all runs drained; bye")
 	} else {
 		slog.Warn("timed out waiting for runs to drain; exiting anyway")
