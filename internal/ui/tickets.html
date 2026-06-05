@@ -52,23 +52,24 @@
   <!-- Filters — single line: Project › Board › Status, plus Issue text + Assignee -->
   <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-3 mb-4">
     <div class="flex flex-wrap items-center gap-2">
-      <select id="f-project" onchange="onProjectChange()" title="Project"
+      
+        <div class="relative flex-1 min-w-[150px] h-9">
+          <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/></svg>
+          <input id="f-issue" type="text" placeholder="Search by ..." onkeydown="if(event.key==='Enter')search()" title="Issue"
+                 class="w-full h-9 pl-9 pr-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-400" />
+        </div>
+        <select id="f-project" onchange="onProjectChange()" title="Project"
               class="flex-1 min-w-[130px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
         <option value="">All Projects</option>
       </select>
-      <select id="f-board" onchange="onBoardChange()" disabled title="Board (pick a project first)"
-              class="flex-1 min-w-[120px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
-        <option value="">All Boards</option>
+      
+        <select id="f-assignee" onchange="search()" disabled title="Assignee (pick a project first)"
+              class="flex-1 min-w-[140px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+        <option value="">All Assignees</option>
       </select>
-      <input id="f-issue" type="text" placeholder="Issue — key or text" onkeydown="if(event.key==='Enter')search()" title="Issue"
-             class="flex-1 min-w-[150px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-400" />
       <select id="f-status" onchange="search()" disabled title="Status (pick a board first)"
               class="flex-1 min-w-[120px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
         <option value="">All Status</option>
-      </select>
-      <select id="f-assignee" onchange="search()" disabled title="Assignee (pick a project first)"
-              class="flex-1 min-w-[140px] h-9 px-3 text-sm bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
-        <option value="">All Assignees</option>
       </select>
       <button onclick="search()"
               class="flex-none inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors">
@@ -186,7 +187,7 @@ async function loadProjects(){
   }catch(e){}
 }
 
-function resetBoard(){    el('f-board').innerHTML    = '<option value="">All Boards</option>';    el('f-board').disabled    = true; }
+function resetBoard(){ /* board filter removed — no-op */ }
 function resetStatus(){   el('f-status').innerHTML   = '<option value="">All Status</option>';   el('f-status').disabled   = true; }
 function resetAssignee(){ el('f-assignee').innerHTML = '<option value="">All Assignees</option>'; el('f-assignee').disabled = true; }
 
@@ -196,20 +197,12 @@ async function onProjectChange(){
   resetStatus();
   resetAssignee();
   if(currentProjectKey){
-    await Promise.all([loadBoards(currentProjectKey), loadAssignees(currentProjectKey)]);
+    await Promise.all([loadAssignees(currentProjectKey), loadStatuses(currentProjectKey)]);
   }
   search();
 }
 
-async function loadBoards(projectKey){
-  try{
-    const r = await fetch('/api/v1/jira/boards?project='+encodeURIComponent(projectKey), {headers:authHeaders()});
-    const boards = r.ok ? await r.json() : [];
-    el('f-board').innerHTML = '<option value="">All Boards</option>' +
-      (boards||[]).map(b => `<option value="${b.id}">${esc(b.name)}${b.type?' · '+esc(b.type):''}</option>`).join('');
-    el('f-board').disabled = false;
-  }catch(e){}
-}
+/* board selector removed — loadBoards not needed */
 
 async function loadAssignees(projectKey){
   try{
@@ -221,13 +214,7 @@ async function loadAssignees(projectKey){
   }catch(e){}
 }
 
-async function onBoardChange(){
-  resetStatus();
-  if(el('f-board').value && currentProjectKey){
-    await loadStatuses(currentProjectKey);
-  }
-  search();
-}
+/* board selector removed — onBoardChange not needed */
 
 async function loadStatuses(projectKey){
   try{
@@ -242,11 +229,28 @@ async function loadStatuses(projectKey){
 // ── search ──────────────────────────────────────────────────────────────────
 function show(id){ ['loading','empty','list'].forEach(x=>{ el(x).classList.toggle('hidden', x!==id); }); el('loading').classList.toggle('flex', id==='loading'); }
 
+// debounce helper for typing-driven search
+function debounce(fn, ms){
+  let t = null;
+  return function(...args){
+    if(t) clearTimeout(t);
+    t = setTimeout(()=> fn.apply(this, args), ms);
+  };
+}
+
+// wire input typing to debounced search
+setTimeout(()=>{
+  const issueInput = el('f-issue');
+  if(issueInput){
+    issueInput.addEventListener('input', debounce(()=>{ search(); }, 400));
+    issueInput.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); search(); } });
+  }
+}, 0);
+
 async function search(){
   const params = new URLSearchParams();
   const set=(k,v)=>{ if(v) params.set(k,v); };
   set('project',  el('f-project').value.trim());
-  set('board',    el('f-board').value.trim());
   set('text',     el('f-issue').value.trim());
   set('status',   el('f-status').value);
   set('assignee', el('f-assignee').value);

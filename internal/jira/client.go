@@ -165,7 +165,9 @@ func (c *Client) SearchTickets(ctx context.Context, filters map[string]string) (
 		if j != "" {
 			return j + " ORDER BY created DESC"
 		}
-		return "ORDER BY created DESC"
+		// Jira rejects unbounded JQL (just an ORDER BY). Use a safe default
+		// clause to avoid HTTP 400 when no filters are provided.
+		return "project IS NOT EMPTY ORDER BY created DESC"
 	}
 
 	// Board selected → query that board's issues (Agile API).
@@ -413,13 +415,15 @@ func (c *Client) GetIssueDetail(ctx context.Context, key string) (*model.TicketD
 		ToString   string `json:"toString"`
 	}
 	type histEntry struct {
-		Author  struct{ DisplayName string `json:"displayName"` } `json:"author"`
-		Created string                                            `json:"created"`
-		Items   []histItem                                       `json:"items"`
+		Author struct {
+			DisplayName string `json:"displayName"`
+		} `json:"author"`
+		Created string     `json:"created"`
+		Items   []histItem `json:"items"`
 	}
 	var raw struct {
-		Key    string         `json:"key"`
-		Fields map[string]any `json:"fields"`
+		Key       string         `json:"key"`
+		Fields    map[string]any `json:"fields"`
 		Changelog struct {
 			Histories []histEntry `json:"histories"`
 		} `json:"changelog"`
