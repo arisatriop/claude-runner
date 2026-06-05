@@ -33,7 +33,7 @@ func main() {
 		slog.Error("open store", "err", err)
 		os.Exit(1)
 	}
-	defer repo.Close()
+	defer func() { _ = repo.Close() }()
 
 	svc := core.New(repo, broker.New())
 	if err := svc.ReconcileInterrupted(context.Background()); err != nil {

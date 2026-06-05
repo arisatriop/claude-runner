@@ -19,6 +19,10 @@ vet:
 fmt:
 	gofmt -w .
 
+# Static analysis (requires golangci-lint: https://golangci-lint.run/welcome/install/)
+lint:
+	golangci-lint run ./...
+
 # Fails (non-zero) if any file is not gofmt-clean. Used by CI.
 fmt-check:
 	@unformatted=$$(gofmt -l .); \

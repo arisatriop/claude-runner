@@ -33,7 +33,7 @@ func Open(path string) (*SQLite, error) {
 	}
 	s := &SQLite{db: db}
 	if err := s.migrate(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
@@ -98,7 +98,7 @@ func (s *SQLite) ensureColumn(table, column, decl string) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
@@ -122,7 +122,7 @@ func (s *SQLite) hasLegacySchema() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var hasData, hasRepoURL bool
 	for rows.Next() {
 		var col string
@@ -150,7 +150,7 @@ func (s *SQLite) migrateLegacyExecutions() error {
 	for rows.Next() {
 		var data string
 		if err := rows.Scan(&data); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		var e model.Execution
@@ -159,7 +159,7 @@ func (s *SQLite) migrateLegacyExecutions() error {
 		}
 		migrated = append(migrated, e)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
@@ -249,7 +249,7 @@ func (s *SQLite) ListByTicket(ctx context.Context, ticketID string) ([]*model.Ex
 	if err != nil {
 		return nil, fmt.Errorf("store: list by ticket %s: %w", ticketID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []*model.Execution
 	for rows.Next() {
 		e, err := scanExecution(rows)
@@ -295,7 +295,7 @@ func (s *SQLite) LogHistory(ctx context.Context, id string) ([]model.LogEvent, e
 	if err != nil {
 		return nil, fmt.Errorf("store: log history %s: %w", id, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []model.LogEvent
 	for rows.Next() {
 		var ev model.LogEvent
@@ -328,12 +328,12 @@ func (s *SQLite) ReconcileInterrupted(ctx context.Context) ([]string, error) {
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
