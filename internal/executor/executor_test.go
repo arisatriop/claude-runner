@@ -30,45 +30,6 @@ func TestRepoName(t *testing.T) {
 	}
 }
 
-func TestGitHubHTTPSURL_NormalizesKnownForms(t *testing.T) {
-	const want = "https://github.com/owner/repo.git"
-	forms := []string{
-		"https://github.com/owner/repo.git",
-		"git@github.com:owner/repo.git",
-		"ssh://git@github.com/owner/repo.git",
-	}
-	for _, form := range forms {
-		got, ok := githubHTTPSURL(form)
-		if !ok {
-			t.Errorf("githubHTTPSURL(%q) reported not-GitHub", form)
-		}
-		if got != want {
-			t.Errorf("githubHTTPSURL(%q) = %q, want %q", form, got, want)
-		}
-	}
-}
-
-func TestGitHubHTTPSURL_NeverEmbedsCredentials(t *testing.T) {
-	// The whole point of dropping token-in-URL: the normalized URL must never
-	// carry credentials, regardless of GITHUB_TOKEN.
-	t.Setenv("GITHUB_TOKEN", "tok123")
-	got, _ := githubHTTPSURL("git@github.com:owner/repo.git")
-	if strings.Contains(got, "tok123") || strings.Contains(got, "x-access-token") || strings.Contains(got, "@") {
-		t.Errorf("normalized URL must not embed credentials, got %q", got)
-	}
-}
-
-func TestGitHubHTTPSURL_NonGitHubUnchanged(t *testing.T) {
-	url := "https://gitlab.com/owner/repo.git"
-	got, ok := githubHTTPSURL(url)
-	if ok {
-		t.Errorf("gitlab URL should report not-GitHub")
-	}
-	if got != url {
-		t.Errorf("non-github URL must be unchanged: got %q, want %q", got, url)
-	}
-}
-
 func TestAppendGitExclude(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755); err != nil {

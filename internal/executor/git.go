@@ -9,19 +9,19 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/arisatriop/claude-runner/internal/forge"
 	"github.com/arisatriop/claude-runner/internal/model"
 )
 
-// gitCredentialHelper feeds the GitHub token to git from the environment, so it
-// never lands in the remote URL, the command args, or .git/config. git invokes
-// this shell snippet and reads $GITHUB_TOKEN at call time; the secret therefore
-// stays only in the process environment. It is configured persistently on the
-// repo (see cloneOrPull) so the push performed later by the claude run
-// authenticates the same way.
-const gitCredentialHelper = `!f() { echo "username=x-access-token"; echo "password=${GITHUB_TOKEN}"; }; f`
-
-func (e *Executor) cloneOrPull(ctx context.Context, repoURL, repoPath, baseBranch, execID string) error {
-	cloneURL, isGitHub := githubHTTPSURL(repoURL)
+// cloneOrPull clones (or fetches) the repo. When the repo URL belongs to a known
+// forge, the clean clone URL and credential helper come from that forge so the
+// token never lands in the remote URL, command args, or .git/config; otherwise
+// git handles auth generically (e.g. SSH remotes via GIT_SSH_COMMAND).
+func (e *Executor) cloneOrPull(ctx context.Context, f forge.Forge, repoURL, repoPath, baseBranch, execID string) error {
+	cloneURL := repoURL
+	if f != nil {
+		cloneURL = f.CloneURL(repoURL)
+	}
 
 	var cmd *exec.Cmd
 	if _, err := os.Stat(filepath.Join(repoPath, ".git")); os.IsNotExist(err) {
@@ -29,10 +29,10 @@ func (e *Executor) cloneOrPull(ctx context.Context, repoURL, repoPath, baseBranc
 			return err
 		}
 		args := []string{"clone", "--branch", baseBranch}
-		if isGitHub {
+		if f != nil {
 			// Authenticate via the credential helper (token read from env at
 			// call time), never by embedding it in the URL.
-			args = append(args, "-c", "credential.helper="+gitCredentialHelper)
+			args = append(args, "-c", "credential.helper="+f.CredentialHelper())
 		}
 		args = append(args, cloneURL, repoPath)
 		cmd = exec.CommandContext(ctx, "git", args...)
@@ -47,40 +47,17 @@ func (e *Executor) cloneOrPull(ctx context.Context, repoURL, repoPath, baseBranc
 	// Persist a credential-free remote and the credential helper on the repo so
 	// the later push by the claude run authenticates the same way — and so any
 	// older checkout that still has a token-in-URL remote is migrated to the
-	// safe form. Neither command exposes the token (the helper references
-	// $GITHUB_TOKEN by name; the URL carries no credentials).
-	if isGitHub {
+	// safe form. Neither command exposes the token (the helper references the
+	// token env var by name; the URL carries no credentials).
+	if f != nil {
 		if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "remote", "set-url", "origin", cloneURL), execID); err != nil {
 			return err
 		}
-		if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "config", "credential.helper", gitCredentialHelper), execID); err != nil {
+		if err := e.streamCmd(exec.CommandContext(ctx, "git", "-C", repoPath, "config", "credential.helper", f.CredentialHelper()), execID); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// githubHTTPSURL normalizes any supported GitHub URL shape to a clean,
-// credential-free HTTPS URL and reports whether it was a GitHub URL. Non-GitHub
-// URLs are returned unchanged (e.g. ssh remotes handled via GIT_SSH_COMMAND).
-// Recognized shapes:
-//
-//   - HTTPS:   https://github.com/owner/repo[.git]
-//   - SCP-SSH: git@github.com:owner/repo[.git]
-//   - SSH:     ssh://git@github.com/owner/repo[.git]
-func githubHTTPSURL(repoURL string) (string, bool) {
-	var path string
-	switch {
-	case strings.HasPrefix(repoURL, "https://github.com/"):
-		path = strings.TrimPrefix(repoURL, "https://github.com/")
-	case strings.HasPrefix(repoURL, "git@github.com:"):
-		path = strings.TrimPrefix(repoURL, "git@github.com:")
-	case strings.HasPrefix(repoURL, "ssh://git@github.com/"):
-		path = strings.TrimPrefix(repoURL, "ssh://git@github.com/")
-	default:
-		return repoURL, false
-	}
-	return "https://github.com/" + path, true
 }
 
 // checkoutOriginBranch checks out the origin branch and resets it to the

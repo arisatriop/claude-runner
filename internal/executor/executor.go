@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/arisatriop/claude-runner/internal/config"
+	"github.com/arisatriop/claude-runner/internal/forge"
 	"github.com/arisatriop/claude-runner/internal/model"
 )
 
@@ -73,6 +74,9 @@ func (e *Executor) Run(ctx context.Context, exec *model.Execution) {
 	repoName := repoName(exec.RepoURL)
 	repoPath := filepath.Join(e.cfg.WorkspacesDir, repoName)
 
+	// Select the hosting provider once for this run (nil for a generic remote).
+	f := forge.For(exec.RepoURL)
+
 	// Serialize executions that share this repo's working directory. A run for
 	// another repo proceeds in parallel; a second run for the same repo waits
 	// here until the first releases the lock.
@@ -86,7 +90,7 @@ func (e *Executor) Run(ctx context.Context, exec *model.Execution) {
 	}
 
 	e.store.UpdateStatus(exec.ID, model.StatusCloning)
-	if err := e.cloneOrPull(ctx, exec.RepoURL, repoPath, exec.OriginBranch, exec.ID); err != nil {
+	if err := e.cloneOrPull(ctx, f, exec.RepoURL, repoPath, exec.OriginBranch, exec.ID); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
@@ -102,7 +106,7 @@ func (e *Executor) Run(ctx context.Context, exec *model.Execution) {
 	}
 
 	e.store.UpdateStatus(exec.ID, model.StatusRunning)
-	if err := e.runClaude(ctx, repoPath, exec.ID, buildPrompt(exec, repoPath)); err != nil {
+	if err := e.runClaude(ctx, f, repoPath, exec.ID, buildPrompt(exec, repoPath)); err != nil {
 		e.fail(exec.ID, err)
 		return
 	}
