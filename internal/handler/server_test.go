@@ -28,33 +28,33 @@ func newService(t *testing.T) *core.Service {
 	return core.New(repo, broker.New())
 }
 
-func newExecuteHandler(t *testing.T) *ExecuteHandler {
+func newServer(t *testing.T) *Server {
 	t.Helper()
 	svc := newService(t)
-	return NewExecuteHandler(context.Background(), svc, executor.New(&config.Config{}, svc), 1)
+	return NewServer(context.Background(), svc, executor.New(&config.Config{}, svc), 1)
 }
 
-// TestExecuteHandler_BailsWhenShuttingDown verifies C2: if shutdown has fired
-// (runCtx cancelled) and the concurrency slots are occupied, a newly dispatched
-// run does not start the executor — it bails and is marked failed, so the
-// shutdown drain can't be blocked by a never-starting run.
-func TestExecuteHandler_BailsWhenShuttingDown(t *testing.T) {
+// TestServer_BailsWhenShuttingDown verifies C2: if shutdown has fired (runCtx
+// cancelled) and the concurrency slots are occupied, a newly dispatched run does
+// not start the executor — it bails and is marked failed, so the shutdown drain
+// can't be blocked by a never-starting run.
+func TestServer_BailsWhenShuttingDown(t *testing.T) {
 	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	h := NewExecuteHandler(ctx, svc, executor.New(&config.Config{}, svc), 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), 1)
 
-	h.sem <- struct{}{} // occupy the only slot so the run can't acquire one
+	s.sem <- struct{}{} // occupy the only slot so the run can't acquire one
 	cancel()            // simulate shutdown
 
 	body := `{"ticketId":"T","repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/executions", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	s.handleExecute(rec, req)
 
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusAccepted)
 	}
-	if !h.WaitForRuns(2 * time.Second) {
+	if !s.WaitForRuns(2 * time.Second) {
 		t.Fatal("run goroutine did not drain — it likely blocked instead of bailing")
 	}
 
@@ -71,19 +71,19 @@ func TestExecuteHandler_BailsWhenShuttingDown(t *testing.T) {
 	}
 }
 
-func TestExecuteHandler_RejectsInvalidJSON(t *testing.T) {
-	h := newExecuteHandler(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/executions", strings.NewReader("{not json"))
+func TestServer_RejectsInvalidJSON(t *testing.T) {
+	s := newServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader("{not json"))
 	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	s.handleExecute(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
 }
 
-func TestExecuteHandler_RejectsMissingRequiredFields(t *testing.T) {
+func TestServer_RejectsMissingRequiredFields(t *testing.T) {
 	cases := map[string]string{
 		"missing all":           `{}`,
 		"missing repoUrl":       `{"ticketId":"T-1","originBranch":"main","featureBranch":"feat/x"}`,
@@ -92,15 +92,43 @@ func TestExecuteHandler_RejectsMissingRequiredFields(t *testing.T) {
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
-			h := newExecuteHandler(t)
-			req := httptest.NewRequest(http.MethodPost, "/api/executions", strings.NewReader(body))
+			s := newServer(t)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
 			rec := httptest.NewRecorder()
 
-			h.ServeHTTP(rec, req)
+			s.handleExecute(rec, req)
 
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("status = %d, want %d (body: %s)", rec.Code, http.StatusBadRequest, body)
 			}
 		})
+	}
+}
+
+// TestServer_RoutesAuthAndRequestID exercises the full middleware chain: an
+// authenticated request reaches the route and gets a request id; an
+// unauthenticated one is rejected.
+func TestServer_RoutesAuthAndRequestID(t *testing.T) {
+	s := newServer(t)
+	h := s.Routes("secret")
+
+	// Missing token → 401.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/executions?ticketId=T", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("no-token status = %d, want 401", rec.Code)
+	}
+
+	// With token → 200 and an X-Request-Id header.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/executions?ticketId=T", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("authed status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("X-Request-Id") == "" {
+		t.Error("expected X-Request-Id header from middleware")
 	}
 }
