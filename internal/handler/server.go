@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 type Server struct {
 	svc      Service
 	executor *executor.Executor
+	tickets  TicketProvider // optional; nil when no ticket source is configured
 	sem      chan struct{}
 
 	runCtx context.Context // cancelled on shutdown to stop in-flight runs
@@ -28,10 +30,11 @@ type Server struct {
 	cancels map[string]context.CancelFunc // per-in-flight-run cancel, for the cancel endpoint
 }
 
-func NewServer(runCtx context.Context, s Service, ex *executor.Executor, maxConcurrent int) *Server {
+func NewServer(runCtx context.Context, s Service, ex *executor.Executor, tickets TicketProvider, maxConcurrent int) *Server {
 	return &Server{
 		svc:      s,
 		executor: ex,
+		tickets:  tickets,
 		sem:      make(chan struct{}, maxConcurrent),
 		runCtx:   runCtx,
 		cancels:  make(map[string]context.CancelFunc),
@@ -80,6 +83,16 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	if req.RepoURL == "" || req.OriginBranch == "" || req.FeatureBranch == "" {
 		http.Error(w, "repoUrl, originBranch, and featureBranch are required", http.StatusBadRequest)
 		return
+	}
+	// When the only work description is a ticketId and a ticket source is
+	// configured, populate the instruction from the ticket before validating.
+	if strings.TrimSpace(req.Instruction) == "" && !req.Prompt.HasPrompt() && req.TicketID != "" && s.tickets != nil {
+		instr, err := s.tickets.Instruction(r.Context(), req.TicketID)
+		if err != nil {
+			http.Error(w, "could not resolve ticket "+req.TicketID, http.StatusBadGateway)
+			return
+		}
+		req.Instruction = instr
 	}
 	if err := validateInputs(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

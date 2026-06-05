@@ -15,6 +15,7 @@ import (
 	"github.com/arisatriop/claude-runner/internal/core"
 	"github.com/arisatriop/claude-runner/internal/executor"
 	"github.com/arisatriop/claude-runner/internal/handler"
+	"github.com/arisatriop/claude-runner/internal/jira"
 	"github.com/arisatriop/claude-runner/internal/store"
 )
 
@@ -43,11 +44,18 @@ func main() {
 
 	ex := executor.New(cfg, svc)
 
+	// Optional ticket input provider: only wired when Jira is configured, so a
+	// request carrying just a ticketId can have its instruction populated.
+	var tickets handler.TicketProvider
+	if cfg.JiraBaseURL != "" && cfg.JiraAPIToken != "" {
+		tickets = jira.New(cfg)
+	}
+
 	// runCtx is cancelled on shutdown to stop in-flight runs (kills claude/git).
 	runCtx, cancelRuns := context.WithCancel(context.Background())
 	defer cancelRuns()
 
-	api := handler.NewServer(runCtx, svc, ex, cfg.MaxConcurrent)
+	api := handler.NewServer(runCtx, svc, ex, tickets, cfg.MaxConcurrent)
 
 	if !cfg.AuthEnabled() {
 		slog.Warn("API_TOKEN is not set — the API is UNAUTHENTICATED. " +

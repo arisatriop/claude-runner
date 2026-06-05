@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -31,7 +32,7 @@ func newService(t *testing.T) *core.Service {
 func newServer(t *testing.T) *Server {
 	t.Helper()
 	svc := newService(t)
-	return NewServer(context.Background(), svc, executor.New(&config.Config{}, svc), 1)
+	return NewServer(context.Background(), svc, executor.New(&config.Config{}, svc), nil, 1)
 }
 
 // TestServer_BailsWhenShuttingDown verifies C2: if shutdown has fired (runCtx
@@ -41,7 +42,7 @@ func newServer(t *testing.T) *Server {
 func TestServer_BailsWhenShuttingDown(t *testing.T) {
 	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, 1)
 
 	s.sem <- struct{}{} // occupy the only slot so the run can't acquire one
 	cancel()            // simulate shutdown
@@ -115,7 +116,7 @@ func TestServer_AcceptsInstructionWithoutTicket(t *testing.T) {
 	// bails instead of shelling out to a real git clone.
 	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, 1)
 	s.sem <- struct{}{}
 	cancel()
 
@@ -139,7 +140,8 @@ func TestServer_AcceptsInstructionWithoutTicket(t *testing.T) {
 }
 
 // TestServer_RejectsNoInstructionOrPrompt verifies a request with valid repo and
-// branches but neither instruction nor prompt is rejected.
+// branches but neither instruction nor prompt (and no ticket provider) is
+// rejected.
 func TestServer_RejectsNoInstructionOrPrompt(t *testing.T) {
 	s := newServer(t)
 	body := `{"repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
@@ -152,12 +154,67 @@ func TestServer_RejectsNoInstructionOrPrompt(t *testing.T) {
 	}
 }
 
+// fakeTickets is a TicketProvider stub for the input-provider path.
+type fakeTickets struct {
+	instr string
+	err   error
+}
+
+func (f fakeTickets) Instruction(_ context.Context, ticketID string) (string, error) {
+	return f.instr, f.err
+}
+
+// TestServer_PopulatesInstructionFromTicket verifies the input-provider seam: a
+// request with only a ticketId (no instruction/prompt) has its instruction
+// filled from the configured ticket provider, and is then accepted.
+func TestServer_PopulatesInstructionFromTicket(t *testing.T) {
+	svc := newService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), fakeTickets{instr: "PROJ-1: do the thing"}, 1)
+	s.sem <- struct{}{} // occupy the slot
+	cancel()            // so the dispatched run bails instead of cloning
+
+	body := `{"ticketId":"PROJ-1","repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.handleExecute(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d (ticket should resolve to an instruction)", rec.Code, http.StatusCreated)
+	}
+	var resp model.Execution
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Instruction != "PROJ-1: do the thing" {
+		t.Errorf("instruction = %q, want it populated from the ticket", resp.Instruction)
+	}
+	_ = s.WaitForRuns(2 * time.Second)
+}
+
+// TestServer_TicketResolutionFailureIs502 verifies a ticket-fetch error surfaces
+// as 502 rather than a confusing 400.
+func TestServer_TicketResolutionFailureIs502(t *testing.T) {
+	svc := newService(t)
+	s := NewServer(context.Background(), svc, executor.New(&config.Config{}, svc),
+		fakeTickets{err: errTicket}, 1)
+
+	body := `{"ticketId":"PROJ-9","repoUrl":"https://github.com/o/r.git","originBranch":"main","featureBranch":"feat/x"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/executions", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.handleExecute(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want %d (ticket fetch failed)", rec.Code, http.StatusBadGateway)
+	}
+}
+
+var errTicket = fmt.Errorf("jira unreachable")
+
 // TestServer_Cancel covers the cancel endpoint: 404 for an unknown id, 409 for a
 // known-but-not-running execution, and 202 + an invoked cancel for a running one.
 func TestServer_Cancel(t *testing.T) {
 	ctx := context.Background()
 	svc := newService(t)
-	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), 1)
+	s := NewServer(ctx, svc, executor.New(&config.Config{}, svc), nil, 1)
 
 	// Unknown id → 404.
 	rec := httptest.NewRecorder()

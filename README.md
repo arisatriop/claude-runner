@@ -130,10 +130,11 @@ Base path: `/api/v1`. When `API_TOKEN` is set, every request must carry
 | `prompt.whats` | string[] | ✓† | What to build. |
 | `prompt.hows` | string[] | – | How to approach it. |
 | `prompt.acceptances` | string[] | – | Acceptance criteria. |
-| `ticketId` | string | – | Optional. When set, the run also posts status to the Jira ticket; when omitted, those steps are skipped. |
+| `ticketId` | string | ✓† | Optional. When set, the run posts status to the Jira ticket; and if Jira is configured, a ticketId on its own can *supply* the instruction (fetched from the ticket's summary + description). When omitted, the ticket steps are skipped. |
 
-† Provide **at least one** of `instruction` or a structured `prompt`
-(`whats`/`hows`/`acceptances`); you may supply both.
+† Provide **at least one** source of work: `instruction`, a structured `prompt`
+(`whats`/`hows`/`acceptances`), or — when Jira is configured — a `ticketId` the
+runner resolves into an instruction. You may combine them.
 
 ---
 

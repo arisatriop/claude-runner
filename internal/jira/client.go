@@ -1,14 +1,17 @@
-// Package jira is an optional ticket input provider. It is not wired into the
-// server yet (see ARCHITECTURE-AUDIT A8); it will populate a run's instruction
-// from a ticket once the input-provider seam lands. Configuration — including
-// which custom field carries the repo URL — comes from config, never the
-// environment directly.
+// Package jira is the optional ticket input provider. When the server is
+// configured with Jira credentials, a request that carries a ticketId but no
+// instruction/prompt has its instruction populated from the ticket (summary +
+// description). Configuration — including which custom field carries the repo
+// URL — comes from config, never the environment directly.
 package jira
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/arisatriop/claude-runner/internal/config"
 )
@@ -27,15 +30,16 @@ func New(cfg *config.Config) *Client {
 		email:        cfg.JiraEmail,
 		token:        cfg.JiraAPIToken,
 		repoURLField: cfg.JiraRepoURLField,
-		http:         &http.Client{},
+		http:         &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
 type Issue struct {
 	Key    string `json:"key"`
 	Fields struct {
-		Summary string `json:"summary"`
-		RepoURL string
+		Summary     string `json:"summary"`
+		Description string
+		RepoURL     string
 	} `json:"fields"`
 }
 
@@ -44,9 +48,27 @@ type rawIssue struct {
 	Fields map[string]any `json:"fields"`
 }
 
-func (c *Client) GetIssue(ticketID string) (*Issue, error) {
+// Instruction fetches the ticket and renders a free-form instruction from its
+// summary and description. Used to populate a run's instruction when the request
+// supplied only a ticketId.
+func (c *Client) Instruction(ctx context.Context, ticketID string) (string, error) {
+	issue, err := c.GetIssue(ctx, ticketID)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if issue.Fields.Summary != "" {
+		fmt.Fprintf(&b, "%s: %s\n", issue.Key, issue.Fields.Summary)
+	}
+	if issue.Fields.Description != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(issue.Fields.Description))
+	}
+	return strings.TrimSpace(b.String()), nil
+}
+
+func (c *Client) GetIssue(ctx context.Context, ticketID string) (*Issue, error) {
 	url := fmt.Sprintf("%s/rest/api/2/issue/%s", c.baseURL, ticketID)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +93,10 @@ func (c *Client) GetIssue(ticketID string) (*Issue, error) {
 	issue := &Issue{Key: raw.Key}
 	if s, ok := raw.Fields["summary"].(string); ok {
 		issue.Fields.Summary = s
+	}
+	// The v2 API returns description as plain text; ignore non-string (ADF) shapes.
+	if s, ok := raw.Fields["description"].(string); ok {
+		issue.Fields.Description = s
 	}
 	if c.repoURLField != "" {
 		if v, ok := raw.Fields[c.repoURLField]; ok && v != nil {

@@ -19,3 +19,11 @@ type Service interface {
 	Subscribe(ctx context.Context, id string) (broker.Subscriber, error)
 	Unsubscribe(id string, ch broker.Subscriber)
 }
+
+// TicketProvider resolves a free-form instruction from a ticket id. It is the
+// optional input-provider seam: *jira.Client implements it, and the server uses
+// it to populate a run's instruction when the request carried only a ticketId.
+// A nil provider means no ticket source is configured.
+type TicketProvider interface {
+	Instruction(ctx context.Context, ticketID string) (string, error)
+}

@@ -1,9 +1,11 @@
 package jira
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/arisatriop/claude-runner/internal/config"
@@ -25,7 +27,7 @@ func TestGetIssue_UsesConfiguredRepoURLField(t *testing.T) {
 		JiraRepoURLField: field,
 	})
 
-	issue, err := c.GetIssue("PROJ-1")
+	issue, err := c.GetIssue(context.Background(), "PROJ-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +39,26 @@ func TestGetIssue_UsesConfiguredRepoURLField(t *testing.T) {
 	}
 }
 
+// TestInstruction_ComposesSummaryAndDescription verifies the instruction the
+// provider hands back combines the ticket key, summary, and description.
+func TestInstruction_ComposesSummaryAndDescription(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"key":"PROJ-7","fields":{"summary":"Add healthz","description":"Return 200 OK on /healthz."}}`)
+	}))
+	defer srv.Close()
+
+	c := New(&config.Config{JiraBaseURL: srv.URL})
+	instr, err := c.Instruction(context.Background(), "PROJ-7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PROJ-7", "Add healthz", "Return 200 OK on /healthz."} {
+		if !strings.Contains(instr, want) {
+			t.Errorf("instruction missing %q:\n%s", want, instr)
+		}
+	}
+}
+
 func TestGetIssue_Non200IsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -44,7 +66,7 @@ func TestGetIssue_Non200IsError(t *testing.T) {
 	defer srv.Close()
 
 	c := New(&config.Config{JiraBaseURL: srv.URL})
-	if _, err := c.GetIssue("NOPE-1"); err == nil {
+	if _, err := c.GetIssue(context.Background(), "NOPE-1"); err == nil {
 		t.Error("expected an error on non-200 response")
 	}
 }

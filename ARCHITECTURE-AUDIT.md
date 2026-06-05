@@ -130,7 +130,7 @@ deployment as the recommended default.
 | A5 | **Scattered config.** `os.Getenv` is read ad hoc in executor, store, jira, main. | One `Config` struct, loaded + validated once at startup, passed via DI. Replace hand-rolled `loadEnv`. |
 | A6 | **4 handler structs + constructors** for what is one API surface. | A single `Server`/`API` type holding deps + a `Routes()` method; add middleware chain (recovery, request-id, logging, auth, CORS). |
 | A7 | **No structured logging.** stdlib `log`, no levels/fields. | Adopt `log/slog` (stdlib, Go 1.21+). |
-| A8 | **`jira` package is dead code** (not wired into `main`). | Kept and repositioned as the optional ticket provider; `customfield_10100` is now configurable via `JIRA_REPO_URL_FIELD` (config-driven, no `os.Getenv` in the package) ✅. Wiring it into the input path is the remaining deferred increment. |
+| A8 | **`jira` package is dead code** (not wired into `main`). | ✅ Repositioned and **wired** as the optional ticket input provider: when Jira is configured, a request with only a `ticketId` has its instruction populated from the ticket (summary + description) via the `handler.TicketProvider` seam. `customfield_10100` is configurable via `JIRA_REPO_URL_FIELD`; the package is config-driven (no `os.Getenv`) and tested. |
 | A9 | **`.scripts/run.sh` depends on `nodemon`** (a Node tool) for a Go project. | Use `air` (Go live-reload) or a `Makefile` target; drop the Node dependency. |
 
 ### 3.4 Open-source readiness 🔴 (blockers for "going public")
@@ -235,9 +235,10 @@ Ordering rule: **build the safety net before refactoring; fix RCE before public.
     runtime flow and needs verification against a live repo, so it was held back.
   - **Decouple Jira** ✅ — requests accept free-form `instruction` and/or
     structured `prompt`; `ticketId` is optional and the runner-ship template
-    skips the Jira phases when absent. The `internal/jira` client remains in
-    place to be wired as the optional ticket provider later (A8: repositioned,
-    not removed).
+    skips the Jira phases when absent. `internal/jira` is now **wired** as the
+    optional ticket input provider (`handler.TicketProvider`): a ticketId on its
+    own populates the instruction from the ticket when Jira is configured
+    (A8 — repositioned and wired, not removed).
 
 Each phase = a small series of reviewable PRs. The project stays releasable at
 every step — no half-migrated state. The `Forge` and `input` seams (Phase 3) are
