@@ -3,16 +3,14 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
-
-	"github.com/arisatriop/claude-runner/internal/store"
 )
 
 type GetHandler struct {
-	store *store.Store
+	svc Service
 }
 
-func NewGetHandler(s *store.Store) *GetHandler {
-	return &GetHandler{store: s}
+func NewGetHandler(s Service) *GetHandler {
+	return &GetHandler{svc: s}
 }
 
 func (h *GetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +20,11 @@ func (h *GetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exec, ok := h.store.Get(id)
+	exec, ok, err := h.svc.Get(r.Context(), id)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	if !ok {
 		http.Error(w, "execution not found", http.StatusNotFound)
 		return

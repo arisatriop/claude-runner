@@ -10,16 +10,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arisatriop/claude-runner/internal/broker"
 	"github.com/arisatriop/claude-runner/internal/config"
+	"github.com/arisatriop/claude-runner/internal/core"
 	"github.com/arisatriop/claude-runner/internal/executor"
 	"github.com/arisatriop/claude-runner/internal/model"
 	"github.com/arisatriop/claude-runner/internal/store"
 )
 
+func newService(t *testing.T) *core.Service {
+	t.Helper()
+	repo, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { repo.Close() })
+	return core.New(repo, broker.New())
+}
+
 func newExecuteHandler(t *testing.T) *ExecuteHandler {
 	t.Helper()
-	s := store.New(filepath.Join(t.TempDir(), "test.db"))
-	return NewExecuteHandler(context.Background(), s, executor.New(&config.Config{}, s), 1)
+	svc := newService(t)
+	return NewExecuteHandler(context.Background(), svc, executor.New(&config.Config{}, svc), 1)
 }
 
 // TestExecuteHandler_BailsWhenShuttingDown verifies C2: if shutdown has fired
@@ -27,9 +39,9 @@ func newExecuteHandler(t *testing.T) *ExecuteHandler {
 // run does not start the executor — it bails and is marked failed, so the
 // shutdown drain can't be blocked by a never-starting run.
 func TestExecuteHandler_BailsWhenShuttingDown(t *testing.T) {
-	s := store.New(filepath.Join(t.TempDir(), "test.db"))
+	svc := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	h := NewExecuteHandler(ctx, s, executor.New(&config.Config{}, s), 1)
+	h := NewExecuteHandler(ctx, svc, executor.New(&config.Config{}, svc), 1)
 
 	h.sem <- struct{}{} // occupy the only slot so the run can't acquire one
 	cancel()            // simulate shutdown
@@ -50,7 +62,10 @@ func TestExecuteHandler_BailsWhenShuttingDown(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := s.Get(resp.ID)
+	got, ok, err := svc.Get(context.Background(), resp.ID)
+	if err != nil || !ok {
+		t.Fatalf("Get(%s) ok=%v err=%v", resp.ID, ok, err)
+	}
 	if got.Status != model.StatusFailed {
 		t.Errorf("status = %q, want %q (should bail to failed on shutdown)", got.Status, model.StatusFailed)
 	}
